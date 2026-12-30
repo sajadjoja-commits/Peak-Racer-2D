@@ -4,10 +4,12 @@
 
 ## تحميل وتثبيت نسخة أندرويد (APK) من GitHub
 
-يمكنك تحميل أحدث ملف **APK** وتثبيته مباشرة على هاتفك الأندرويد من صفحة الإصدارات:
+يمكنك تحميل ملف **APK** وتثبيته مباشرة على هاتفك الأندرويد من داخل المستودع:
 
-- **[تحميل أحدث إصدار APK (GitHub Releases)](https://github.com/sajadjoja-commits/Peak-Racer-2D/releases/latest)**
-- لبناء نسخة جديدة تلقائياً: ادفع أي تحديث إلى `main` (أو أنشئ وسم مثل `v1.0.1`) عبر سير العمل [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).
+- **[⬇️ تحميل مباشر لملف Peak-Racer-2D-v1.0.0.apk](https://github.com/sajadjoja-commits/Peak-Racer-2D/raw/main/releases/Peak-Racer-2D-v1.0.0.apk)**
+- أو تصفّح الملف من هنا: [`releases/Peak-Racer-2D-v1.0.0.apk`](releases/Peak-Racer-2D-v1.0.0.apk)
+
+> **ملاحظة التثبيت:** بعد تحميل الملف على جهاز الأندرويد، افتحه ووافق على **تثبيت التطبيقات من مصادر غير معروفة** إذا طُلب منك.
 
 ---
 

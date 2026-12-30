@@ -28,7 +28,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   durationMs,
   onComplete,
 }) => {
-  const totalDuration = durationMs ?? (mode === 'boot' ? 1450 : 950);
+  const totalDuration = durationMs ?? (mode === 'boot' ? 3200 : 1450);
   const [progress, setProgress] = useState(0);
   const [exiting, setExiting] = useState(false);
   const completedRef = useRef(false);
@@ -57,7 +57,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     setExiting(true);
     window.setTimeout(() => {
       onCompleteRef.current();
-    }, 220);
+    }, 320);
   };
 
   useEffect(() => {
@@ -68,11 +68,13 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       if (completedRef.current) return;
       const elapsed = now - start;
       const raw = Math.min(1, elapsed / totalDuration);
-      // Smooth racing acceleration curve (fast off the line, slight dramatic pause near 88%, crisp finish)
+      // Natural studio loading cadence: steady warmup, realistic engine-check pause around 68-86%, crisp finish
       const eased =
-        raw < 0.72
-          ? (raw / 0.72) * 0.84
-          : 0.84 + ((raw - 0.72) / 0.28) * 0.16;
+        raw < 0.45
+          ? (raw / 0.45) * 0.56
+          : raw < 0.78
+            ? 0.56 + ((raw - 0.45) / 0.33) * 0.28
+            : 0.84 + ((raw - 0.78) / 0.22) * 0.16;
       const pct = Math.min(100, Math.round(eased * 100));
       setProgress(pct);
 
@@ -90,7 +92,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   }, [totalDuration]);
 
   const stepLabel = getLoadingStepLabel(mode, progress);
-  const canSkip = progress >= 45 && !exiting;
+  const canSkip = progress >= (mode === 'boot' ? 75 : 55) && !exiting;
 
   return (
     <div
@@ -99,7 +101,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       onClick={() => {
         if (canSkip) finishNow();
       }}
-      className={`fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#05080f] select-none transition-opacity duration-200 ${
+      className={`fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#05080f] select-none transition-opacity duration-300 ${
         exiting ? 'opacity-0' : 'opacity-100'
       }`}
     >

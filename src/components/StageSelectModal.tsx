@@ -1,7 +1,14 @@
-import React from 'react';
-import { BIOME_ORDER, BIOMES, getStageStars } from '../game/progression';
+import React, { useState } from 'react';
+import {
+  BIOME_ORDER,
+  BIOMES,
+  getBiomeGemUnlockCost,
+  getStageStars,
+} from '../game/progression';
 import type { BiomeConfig, BiomeId, SaveData } from '../game/types';
 import { StudioModalBackdrop } from './StudioModalBackdrop';
+
+type StageFilter = 'all' | 'unlocked' | 'new';
 
 const getGripBadge = (biome: BiomeConfig): { label: string; className: string } => {
   switch (biome.id) {
@@ -25,6 +32,21 @@ const getGripBadge = (biome: BiomeConfig): { label: string; className: string } 
         label: 'طريق سريع',
         className: 'border-indigo-400/40 bg-indigo-500/18 text-indigo-200',
       };
+    case 'cairo':
+      return {
+        label: 'طريق ملكي رملي',
+        className: 'border-amber-400/45 bg-amber-500/18 text-amber-200',
+      };
+    case 'volcano':
+      return {
+        label: 'حمم وبازلت',
+        className: 'border-orange-400/45 bg-orange-500/18 text-orange-200',
+      };
+    case 'tokyo':
+      return {
+        label: 'نيون مبلل',
+        className: 'border-rose-400/45 bg-rose-500/18 text-rose-200',
+      };
     case 'desert':
     case 'baghdad':
       return {
@@ -42,6 +64,7 @@ const getGripBadge = (biome: BiomeConfig): { label: string; className: string } 
 interface StageSelectModalProps {
   save: SaveData;
   onSelectBiome: (biomeId: BiomeId) => void;
+  onUnlockBiomeWithGems: (biomeId: BiomeId) => void;
   onStartSelected: () => void;
   onClose: () => void;
 }
@@ -266,6 +289,66 @@ const WorldPreviewArt: React.FC<{ biomeId: BiomeId; locked: boolean }> = ({ biom
         </>
       )}
 
+      {/* Custom landmark overlays for Cairo, Volcano, and Tokyo */}
+      {biomeId === 'cairo' && (
+        <g>
+          {/* Three Pyramids of Giza */}
+          <polygon points="36,92 86,44 102,92" fill="#6D361B" />
+          <polygon points="86,44 102,92 142,92" fill="#D98A3A" />
+          <polygon points="108,92 178,24 198,92" fill="#7D3E1F" />
+          <polygon points="178,24 198,92 252,92" fill="#F2B862" />
+          <polygon points="222,92 268,48 282,92" fill="#683219" />
+          <polygon points="268,48 282,92 314,92" fill="#D88334" />
+          {/* Golden Sphinx & Obelisk silhouette */}
+          <path d="M126 92 L130 82 L144 80 L151 71 L159 71 L162 81 L172 86 L174 92 Z" fill="#4A2214" />
+          <polygon points="44,92 47,56 50,50 53,56 56,92" fill="#C78846" />
+          <polygon points="47,56 50,50 53,56" fill="#FDE047" />
+        </g>
+      )}
+
+      {biomeId === 'volcano' && (
+        <g>
+          {/* Erupting volcanic caldera cones */}
+          <circle cx="176" cy="30" r="32" fill="rgba(249, 115, 22, 0.32)" />
+          <path d="M18 96 L78 44 L92 48 L106 44 L158 96 Z" fill="#2A1115" />
+          <path d="M98 96 L160 28 L176 34 L192 28 L272 96 Z" fill="#1F0D11" />
+          <path d="M172 34 Q158 60 144 92" fill="none" stroke="#F97316" strokeWidth="3.5" strokeLinecap="round" />
+          <path d="M180 34 Q198 58 214 92" fill="none" stroke="#FDBA74" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="164" cy="18" r="2.2" fill="#FEF08A" />
+          <circle cx="190" cy="15" r="2" fill="#FB923C" />
+          <circle cx="144" cy="24" r="1.8" fill="#FB923C" />
+          <circle cx="212" cy="26" r="2" fill="#FEF08A" />
+        </g>
+      )}
+
+      {biomeId === 'tokyo' && (
+        <g>
+          {/* Mount Fuji with moonlit snow cap */}
+          <path d="M74 92 Q132 58 152 34 L174 34 Q194 58 252 92 Z" fill="#1B1D47" />
+          <path d="M152 34 L174 34 L192 54 L178 49 L163 56 L148 49 L134 54 Z" fill="#F4EEFF" opacity="0.88" />
+          {/* Neon Skyscrapers */}
+          <rect x="20" y="42" width="24" height="52" fill="#0F152D" />
+          <rect x="22" y="40" width="20" height="2.5" fill="#F43F5E" />
+          <rect x="50" y="32" width="26" height="62" fill="#121A38" />
+          <rect x="52" y="30" width="22" height="2.5" fill="#38BDF8" />
+          <rect x="246" y="36" width="28" height="58" fill="#111834" />
+          <rect x="248" y="34" width="24" height="2.5" fill="#EC4899" />
+          <rect x="280" y="48" width="24" height="46" fill="#0F152D" />
+          <rect x="282" y="46" width="20" height="2.5" fill="#38BDF8" />
+          {/* Red Tokyo Tower */}
+          <path d="M210 92 L222 22 L234 92" fill="none" stroke="#EF4444" strokeWidth="2.8" />
+          <rect x="215" y="54" width="14" height="4" fill="#F8FAFC" />
+          <rect x="218" y="38" width="8" height="3" fill="#F8FAFC" />
+          <circle cx="222" cy="18" r="3" fill="#FB7185" />
+          {/* Neon Rain */}
+          <g stroke="#7DD3FC" strokeWidth="1" opacity="0.45">
+            <line x1="94" y1="12" x2="88" y2="28" />
+            <line x1="184" y1="16" x2="178" y2="32" />
+            <line x1="270" y1="14" x2="264" y2="30" />
+          </g>
+        </g>
+      )}
+
       {/* Foreground road & grass edge */}
       <path d="M0 94 Q110 80 220 92 T320 90 L320 112 L0 112 Z" fill={b.dirtTop} />
       <path d="M0 94 Q110 80 220 92 T320 90" fill="none" stroke={b.grassTop} strokeWidth="6" />
@@ -277,11 +360,20 @@ const WorldPreviewArt: React.FC<{ biomeId: BiomeId; locked: boolean }> = ({ biom
 export const StageSelectModal: React.FC<StageSelectModalProps> = ({
   save,
   onSelectBiome,
+  onUnlockBiomeWithGems,
   onStartSelected,
   onClose,
 }) => {
+  const [filter, setFilter] = useState<StageFilter>('all');
   const totalStars = BIOME_ORDER.reduce((sum, id) => sum + getStageStars(save, id), 0);
   const maxStars = BIOME_ORDER.length * 3;
+  const newWorldCount = BIOME_ORDER.filter((id) => BIOMES[id].isNew).length;
+
+  const visibleBiomes = BIOME_ORDER.filter((id) => {
+    if (filter === 'unlocked') return save.unlockedBiomes.includes(id);
+    if (filter === 'new') return Boolean(BIOMES[id].isNew);
+    return true;
+  });
 
   return (
     <StudioModalBackdrop
@@ -300,7 +392,7 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="anime-skew rounded-lg border border-amber-400/55 bg-amber-500/18 px-2.5 py-0.5 font-display text-base font-black text-white sm:text-xl lg:text-2xl">
-                <span className="anime-unskew block">المراحل والمدن</span>
+                <span className="anime-unskew block">المراحل والمدن ({BIOME_ORDER.length})</span>
               </h2>
               <span className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-xs font-black text-amber-300 sm:px-2.5 sm:py-1">
                 <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
@@ -310,9 +402,15 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
                   {totalStars}/{maxStars}
                 </span>
               </span>
+              <span className="flex items-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-xs font-black text-cyan-200 sm:px-2.5 sm:py-1">
+                <span className="font-mono-num" dir="ltr">
+                  {save.gems}
+                </span>
+                <span>جوهرة</span>
+              </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400 [@media(max-height:460px)]:hidden">
-              اعبر خط النهاية لجمع النجوم الثلاث وفتح العالم التالي وكسب العملات والجواهر
+              اعبر خط النهاية لفتح العالم التالي مجاناً، أو افتح أي خريطة فوراً بالجواهر النادرة
             </p>
           </div>
 
@@ -328,10 +426,44 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
           </button>
         </div>
 
-        {/* 7 Stage Cards Grid */}
+        {/* Interactive Filter Tabs */}
+        <div
+          className="flex shrink-0 items-center gap-2 border-b border-white/8 bg-[#0C1320]/85 px-3.5 py-2 sm:px-5"
+          role="tablist"
+          aria-label="تصفية الخرائط"
+        >
+          {(
+            [
+              { id: 'all', label: `كل الخرائط (${BIOME_ORDER.length})` },
+              { id: 'new', label: `خرائط جديدة (${newWorldCount})` },
+              { id: 'unlocked', label: `المفتوحة (${save.unlockedBiomes.length})` },
+            ] as const
+          ).map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`stage-filter-${tab.id}`}
+                onClick={() => setFilter(tab.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition-all sm:text-sm ${
+                  active
+                    ? 'border border-amber-400/70 bg-amber-500/20 text-amber-200 shadow-sm'
+                    : 'border border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 10 Stage Cards Grid */}
         <div className="modal-scroll flex-1 overflow-y-auto p-3.5 sm:p-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
-            {BIOME_ORDER.map((id, idx) => {
+            {visibleBiomes.map((id, idx) => {
               const b = BIOMES[id];
               const unlocked = save.unlockedBiomes.includes(id);
               const completed = save.completedBiomes.includes(id);
@@ -340,18 +472,20 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
               const progressPct = Math.min(100, Math.round((best / b.stageLengthMeters) * 100));
               const stars = getStageStars(save, id);
               const gripBadge = getGripBadge(b);
+              const gemCost = getBiomeGemUnlockCost(id);
+              const canUnlockWithGems = !unlocked && save.gems >= gemCost;
 
               return (
                 <div
                   key={id}
                   data-testid={`stage-card-${id}`}
-                  style={{ animationDelay: `${Math.min(idx * 45, 270)}ms` }}
+                  style={{ animationDelay: `${Math.min(idx * 40, 240)}ms` }}
                   className={`carbon-subcard card-stagger relative flex flex-col overflow-hidden rounded-2xl border transition-all ${
                     selected
                       ? 'border-amber-400 shadow-[0_0_28px_rgba(245,158,11,0.25)]'
                       : unlocked
                         ? 'border-white/12 hover:border-sky-400/50'
-                        : 'border-white/8 opacity-85'
+                        : 'border-white/10 opacity-95'
                   }`}
                 >
                   {/* Colored biome accent top ribbon */}
@@ -366,11 +500,18 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
                   <div className="relative">
                     <WorldPreviewArt biomeId={id} locked={!unlocked} />
 
-                    {/* Top Overlay Badges: Stage # + Star Rating */}
+                    {/* Top Overlay Badges: Stage # + New tag + Star Rating */}
                     <div className="absolute inset-x-3 top-2.5 flex items-center justify-between gap-2">
-                      <span className="rounded-lg border border-white/15 bg-[#080D15]/88 px-2.5 py-1 text-xs font-black text-white">
-                        المرحلة {b.stageNumber}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-lg border border-white/15 bg-[#080D15]/88 px-2.5 py-1 text-xs font-black text-white">
+                          المرحلة {b.stageNumber}
+                        </span>
+                        {b.isNew && (
+                          <span className="rounded-md bg-rose-500 px-2 py-0.5 text-[10px] font-black text-white shadow">
+                            جديد
+                          </span>
+                        )}
+                      </div>
 
                       <div className="flex items-center gap-1.5">
                         <StarRating stars={stars} />
@@ -453,25 +594,36 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      data-testid={`select-stage-btn-${id}`}
-                      disabled={!unlocked}
-                      onClick={() => onSelectBiome(id)}
-                      className={`min-h-[42px] w-full rounded-xl px-4 py-2 text-sm font-extrabold transition-all active:scale-95 ${
-                        selected
-                          ? 'border border-amber-400/70 bg-amber-500/20 text-amber-200'
-                          : unlocked
-                            ? 'border border-white/12 bg-white/10 text-white hover:border-sky-400/50 hover:bg-white/16'
-                            : 'cursor-not-allowed bg-slate-800/75 text-slate-500'
-                      }`}
-                    >
-                      {selected
-                        ? 'المرحلة المحددة حالياً ✓'
-                        : unlocked
-                          ? `اختيار ${b.name}`
-                          : 'أكمل المرحلة السابقة لفتحها'}
-                    </button>
+                    {unlocked ? (
+                      <button
+                        type="button"
+                        data-testid={`select-stage-btn-${id}`}
+                        onClick={() => onSelectBiome(id)}
+                        className={`min-h-[42px] w-full rounded-xl px-4 py-2 text-sm font-extrabold transition-all active:scale-95 ${
+                          selected
+                            ? 'border border-amber-400/70 bg-amber-500/20 text-amber-200'
+                            : 'border border-white/12 bg-white/10 text-white hover:border-sky-400/50 hover:bg-white/16'
+                        }`}
+                      >
+                        {selected ? 'المرحلة المحددة حالياً ✓' : `اختيار ${b.name}`}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`unlock-stage-gems-btn-${id}`}
+                        disabled={!canUnlockWithGems}
+                        onClick={() => onUnlockBiomeWithGems(id)}
+                        className={`min-h-[42px] w-full rounded-xl px-4 py-2 text-sm font-extrabold transition-all active:scale-95 ${
+                          canUnlockWithGems
+                            ? 'border border-cyan-400/65 bg-cyan-500/20 text-cyan-100 hover:bg-cyan-500/30'
+                            : 'cursor-not-allowed border border-white/10 bg-slate-800/75 text-slate-400'
+                        }`}
+                      >
+                        {canUnlockWithGems
+                          ? `فتح مبكر بـ ${gemCost} جوهرة`
+                          : `فتح بـ ${gemCost} جوهرة أو أكمل المرحلة السابقة`}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

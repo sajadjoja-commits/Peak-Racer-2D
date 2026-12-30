@@ -75,6 +75,9 @@ export class TerrainWorld {
       dubai: 8837,
       kurdistan: 5479,
       snow: 6151,
+      cairo: 3347,
+      volcano: 9127,
+      tokyo: 5099,
     };
     this.seed = seed ?? biomeSeeds[biomeId];
     this.ensureGenerated(5200);
@@ -119,6 +122,9 @@ export class TerrainWorld {
       dubai: 0.94,
       kurdistan: 1.12,
       snow: 0.94,
+      cairo: 0.91,
+      volcano: 1.16,
+      tokyo: 0.97,
     };
     const ampMap: Record<BiomeId, number> = {
       highlands: 1.04,
@@ -128,6 +134,9 @@ export class TerrainWorld {
       dubai: 1.18,
       kurdistan: 1.26,
       snow: 1.06,
+      cairo: 1.16,
+      volcano: 1.28,
+      tokyo: 1.2,
     };
     const freqScale = freqMap[this.biomeId];
     const ampScale = ampMap[this.biomeId];
@@ -144,8 +153,8 @@ export class TerrainWorld {
         valueNoise1D(x * 0.00235 * freqScale, this.seed + 31) * (26 + diff * 54)) *
       ampScale;
 
-    // Rolling bumps & suspension ripples (softer snow-pack cushion on Snow stage)
-    const bumpScale = this.biomeId === 'snow' ? 0.72 : 1.0;
+    // Rolling bumps & suspension ripples (softer snow/highway cushion on Snow & Tokyo)
+    const bumpScale = this.biomeId === 'snow' ? 0.72 : this.biomeId === 'tokyo' ? 0.62 : 1.0;
     const bumps =
       (valueNoise1D(x * 0.0076 * freqScale, this.seed + 71) * (8 + diff * 23) +
         Math.sin(x * 0.0158 * freqScale + this.seed) * (2.8 + diff * 8.2)) *
@@ -391,6 +400,18 @@ export class TerrainWorld {
           else if (h < 0.72) type = 'rock';
           else if (h < 0.9) type = 'bush';
           else type = 'flower';
+        } else if (this.biomeId === 'cairo') {
+          if (h < 0.38) type = 'obelisk';
+          else if (h < 0.72) type = 'palm';
+          else if (h < 0.88) type = 'arch';
+          else type = 'rock';
+        } else if (this.biomeId === 'volcano') {
+          if (h < 0.56) type = 'lava_vent';
+          else type = 'rock';
+        } else if (this.biomeId === 'tokyo') {
+          if (h < 0.46) type = 'torii';
+          else if (h < 0.86) type = 'lamp';
+          else type = 'rock';
         } else {
           if (h < 0.38) type = 'pine';
           else if (h < 0.65) type = 'bush';

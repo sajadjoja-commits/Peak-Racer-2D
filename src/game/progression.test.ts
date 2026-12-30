@@ -11,6 +11,7 @@ import {
   computeVehicleRatings,
   createDefaultSaveData,
   createDefaultUpgrades,
+  getBiomeGemUnlockCost,
   getClaimableRewardsCount,
   getReviveGemCost,
   getStageStars,
@@ -21,6 +22,7 @@ import {
   purchaseUpgradeWithGems,
   resetSaveData,
   spendGemsForRevive,
+  unlockBiomeWithGems,
   unlockOrEquipGadget,
   unlockOrSelectVehicle,
   unlockVehicleWithGems,
@@ -107,7 +109,7 @@ test('vehicle & gadget unlocks enforce coin cost and persist through JSON serial
   assert.equal(migrated.bestByBiome.desert, 410);
 });
 
-test('completing stages progressively unlocks all 7 worlds (including Baghdad, Dubai, Kurdistan) and awards coins + gems', () => {
+test('completing stages progressively unlocks all 10 worlds (including Cairo, Volcano, Tokyo) and supports early Gem unlock', () => {
   const save = createDefaultSaveData();
   assert.deepEqual(save.unlockedBiomes, ['highlands', 'baghdad']);
 
@@ -135,8 +137,24 @@ test('completing stages progressively unlocks all 7 worlds (including Baghdad, D
   const r6 = completeStageAndUnlockNext(r5.save, 'kurdistan');
   assert.equal(r6.unlockedNextBiome, 'snow');
   const r7 = completeStageAndUnlockNext(r6.save, 'snow');
-  assert.equal(r7.unlockedNextBiome, null);
-  assert.equal(r7.save.completedBiomes.length, 7);
+  assert.equal(r7.unlockedNextBiome, 'cairo');
+  const r8 = completeStageAndUnlockNext(r7.save, 'cairo');
+  assert.equal(r8.unlockedNextBiome, 'volcano');
+  const r9 = completeStageAndUnlockNext(r8.save, 'volcano');
+  assert.equal(r9.unlockedNextBiome, 'tokyo');
+  const r10 = completeStageAndUnlockNext(r9.save, 'tokyo');
+  assert.equal(r10.unlockedNextBiome, null);
+  assert.equal(r10.save.completedBiomes.length, 10);
+
+  // Early stage unlock with Rare Gems
+  const cairoCost = getBiomeGemUnlockCost('cairo');
+  assert.equal(unlockBiomeWithGems({ ...save, gems: cairoCost - 1 }, 'cairo'), null);
+  const earlyUnlocked = unlockBiomeWithGems({ ...save, gems: cairoCost + 2 }, 'cairo');
+  assert.ok(earlyUnlocked !== null);
+  assert.equal(earlyUnlocked.gems, 2);
+  assert.equal(earlyUnlocked.selectedBiome, 'cairo');
+  assert.ok(earlyUnlocked.unlockedBiomes.includes('cairo'));
+  assert.equal(unlockBiomeWithGems(earlyUnlocked, 'cairo'), null);
 });
 
 test('daily rewards claim once per calendar day (with Day 3 bonus gem) and milestones award coins + gems', () => {

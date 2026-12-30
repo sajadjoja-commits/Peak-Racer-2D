@@ -1500,25 +1500,37 @@ export class GameSimulation {
           const kick = Math.min(1.2, Math.abs(b.vx) / 360 + w.skid * 0.45);
           if (Math.random() < 0.52 + kick * 0.35) {
             const kickPrimary =
-              this.terrain.biomeId === 'desert' || this.terrain.biomeId === 'baghdad'
+              this.terrain.biomeId === 'desert' ||
+              this.terrain.biomeId === 'baghdad' ||
+              this.terrain.biomeId === 'cairo'
                 ? '#E0A952'
-                : this.terrain.biomeId === 'snow' || this.activeWeather === 'snow'
-                  ? '#E8F4FD'
-                  : this.terrain.biomeId === 'dubai'
-                    ? '#64748B'
-                    : this.terrain.biomeId === 'forest'
-                      ? '#46352A'
-                      : '#7C4D30';
+                : this.terrain.biomeId === 'volcano'
+                  ? '#382B2F'
+                  : this.terrain.biomeId === 'tokyo'
+                    ? '#38BDF8'
+                    : this.terrain.biomeId === 'snow' || this.activeWeather === 'snow'
+                      ? '#E8F4FD'
+                      : this.terrain.biomeId === 'dubai'
+                        ? '#64748B'
+                        : this.terrain.biomeId === 'forest'
+                          ? '#46352A'
+                          : '#7C4D30';
             const kickSecondary =
-              this.terrain.biomeId === 'desert' || this.terrain.biomeId === 'baghdad'
+              this.terrain.biomeId === 'desert' ||
+              this.terrain.biomeId === 'baghdad' ||
+              this.terrain.biomeId === 'cairo'
                 ? '#C67B39'
-                : this.terrain.biomeId === 'snow' || this.activeWeather === 'snow'
-                  ? '#BFD9EC'
-                  : this.terrain.biomeId === 'dubai'
-                    ? '#D4A55B'
-                    : this.terrain.biomeId === 'forest'
-                      ? '#2F6846'
-                      : '#588B38';
+                : this.terrain.biomeId === 'volcano'
+                  ? '#FB923C'
+                  : this.terrain.biomeId === 'tokyo'
+                    ? '#F43F5E'
+                    : this.terrain.biomeId === 'snow' || this.activeWeather === 'snow'
+                      ? '#BFD9EC'
+                      : this.terrain.biomeId === 'dubai'
+                        ? '#D4A55B'
+                        : this.terrain.biomeId === 'forest'
+                          ? '#2F6846'
+                          : '#588B38';
             this.spawnParticle(
               w.worldX - w.normalY * w.radius * 0.3,
               w.worldY + w.radius * 0.85,

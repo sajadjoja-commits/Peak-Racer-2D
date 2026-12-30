@@ -12,7 +12,10 @@ export type BiomeId =
   | 'forest'
   | 'dubai'
   | 'kurdistan'
-  | 'snow';
+  | 'snow'
+  | 'cairo'
+  | 'volcano'
+  | 'tokyo';
 
 export type GameMode = 'stages' | 'endless' | 'time_attack';
 
@@ -80,6 +83,8 @@ export interface BiomeConfig {
   headlightsOn: boolean;
   accentHex: string;
   bridgeStyle: 'wood' | 'stone' | 'highway';
+  gemUnlockCost?: number;
+  isNew?: boolean;
 }
 
 export interface MilestoneConfig {
@@ -281,7 +286,19 @@ export interface BridgeSpan {
 
 export interface TerrainProp {
   x: number;
-  type: 'pine' | 'bush' | 'rock' | 'chevron' | 'flower' | 'cactus' | 'palm' | 'lamp' | 'arch';
+  type:
+    | 'pine'
+    | 'bush'
+    | 'rock'
+    | 'chevron'
+    | 'flower'
+    | 'cactus'
+    | 'palm'
+    | 'lamp'
+    | 'arch'
+    | 'obelisk'
+    | 'lava_vent'
+    | 'torii';
   scale: number;
   seed: number;
 }

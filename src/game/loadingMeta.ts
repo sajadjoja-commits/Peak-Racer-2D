@@ -8,7 +8,7 @@ export interface LoadingStageTip {
   tip: string;
 }
 
-const ARAB_BIOMES: ReadonlySet<BiomeId> = new Set<BiomeId>(['desert', 'baghdad', 'dubai']);
+const ARAB_BIOMES: ReadonlySet<BiomeId> = new Set<BiomeId>(['desert', 'baghdad', 'dubai', 'cairo']);
 
 export const BOOT_LOADING_STEPS: readonly string[] = [
   'تهيئة محرك الفيزياء والتعليق...',
@@ -64,6 +64,21 @@ const BIOME_LOADING_META: Record<BiomeId, LoadingStageTip> = {
     theme: 'peaks',
     regionLabel: 'القمم الثلجية',
     tip: 'الجليد يقلل التماسك على المرتفعات؛ خفّف الضغط قليلاً قبل القمم الحادة للحفاظ على التوازن.',
+  },
+  cairo: {
+    theme: 'arab',
+    regionLabel: 'أهرامات الجيزة',
+    tip: 'استفد من توازن السيارة على التلال الرملية الملكية، واستخدم النيترو قبل الجسور الحجرية.',
+  },
+  volcano: {
+    theme: 'peaks',
+    regionLabel: 'فوهة البركان',
+    tip: 'المنحدرات البازلتية حادة جداً — طوّر المحرك والتعليق للتحكم بالهبوط فوق فوهات الحمم.',
+  },
+  tokyo: {
+    theme: 'peaks',
+    regionLabel: 'طوكيو الليلية',
+    tip: 'الإسفلت المبلل بالمطر يمنح سرعة فائقة لكنه زلق عند القمم؛ حافظ على ثبات الإطارات.',
   },
 };
 

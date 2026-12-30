@@ -129,3 +129,33 @@ test('Snow stage slopes are smoothed for fair hill climbing', () => {
     `Snow stage max slope (${maxSlope.toFixed(2)}) should stay climbable without vertical walls`
   );
 });
+
+test('New worlds (Cairo, Volcano, Tokyo) spawn iconic props and smooth finish runoffs', () => {
+  const cairo = new TerrainWorld('cairo');
+  cairo.ensureGenerated(20000);
+  assert.equal(cairo.stageLengthMeters, 1500);
+  assert.ok(
+    cairo.props.some((p) => p.type === 'obelisk'),
+    'Cairo should spawn Egyptian obelisk props'
+  );
+
+  const volcano = new TerrainWorld('volcano');
+  volcano.ensureGenerated(20000);
+  assert.equal(volcano.stageLengthMeters, 1650);
+  assert.ok(
+    volcano.props.some((p) => p.type === 'lava_vent'),
+    'Volcano should spawn lava vent props'
+  );
+
+  const tokyo = new TerrainWorld('tokyo');
+  tokyo.ensureGenerated(22000);
+  assert.equal(tokyo.stageLengthMeters, 1800);
+  assert.ok(
+    tokyo.props.some((p) => p.type === 'torii'),
+    'Tokyo should spawn crimson Torii shrine gates'
+  );
+  const before = tokyo.getSurfaceHeight(tokyo.finishX - 60);
+  const atFinish = tokyo.getSurfaceHeight(tokyo.finishX);
+  assert.ok(Math.abs(atFinish - before) < 25, 'Tokyo finish line approach should be smooth');
+});
+

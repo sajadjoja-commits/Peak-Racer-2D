@@ -780,29 +780,62 @@ export class GameRenderer {
 
     // Painterly multi-puff clouds with warm golden crowns & cool atmospheric undersides
     const isSunsetWarm =
-      biome.id === 'desert' || biome.id === 'baghdad' || biome.id === 'dubai';
-    const rimColor = isSunsetWarm
-      ? '#FFF4CE'
-      : biome.id === 'forest'
-        ? '#DCE8EC'
-        : biome.id === 'snow'
-          ? '#FAFDFF'
-          : '#FFFDF4';
-    const bodyColor = isSunsetWarm
-      ? '#F7C691'
-      : biome.id === 'forest'
-        ? '#9DB5BC'
-        : biome.id === 'snow'
-          ? '#DCEAF7'
-          : '#F2F6FC';
-    const shadowColor = isSunsetWarm
-      ? '#A95D51'
-      : biome.id === 'forest'
-        ? '#607B85'
-        : biome.id === 'snow'
-          ? '#8BAEC9'
-          : '#AEBFD6';
-    const hotEdgeColor = isSunsetWarm ? '#FFF9E2' : '#FFFFFF';
+      biome.id === 'desert' ||
+      biome.id === 'baghdad' ||
+      biome.id === 'dubai' ||
+      biome.id === 'cairo';
+    const rimColor =
+      biome.id === 'volcano'
+        ? '#7C3626'
+        : biome.id === 'tokyo'
+          ? '#583A84'
+          : isSunsetWarm
+            ? '#FFF4CE'
+            : biome.id === 'forest'
+              ? '#DCE8EC'
+              : biome.id === 'snow'
+                ? '#FAFDFF'
+                : '#FFFDF4';
+    const bodyColor =
+      biome.id === 'volcano'
+        ? '#3A1C1B'
+        : biome.id === 'tokyo'
+          ? '#261E4D'
+          : isSunsetWarm
+            ? '#F7C691'
+            : biome.id === 'forest'
+              ? '#9DB5BC'
+              : biome.id === 'snow'
+                ? '#DCEAF7'
+                : '#F2F6FC';
+    const shadowColor =
+      biome.id === 'volcano'
+        ? '#210C0F'
+        : biome.id === 'tokyo'
+          ? '#121230'
+          : isSunsetWarm
+            ? '#A95D51'
+            : biome.id === 'forest'
+              ? '#607B85'
+              : biome.id === 'snow'
+                ? '#8BAEC9'
+                : '#AEBFD6';
+    const hotEdgeColor =
+      biome.id === 'volcano'
+        ? '#FB923C'
+        : biome.id === 'tokyo'
+          ? '#F472B6'
+          : isSunsetWarm
+            ? '#FFF9E2'
+            : '#FFFFFF';
+    const cloudAlphaMult =
+      biome.id === 'volcano'
+        ? 0.56
+        : biome.id === 'tokyo'
+          ? 0.48
+          : biome.id === 'forest'
+            ? 0.62
+            : 0.84;
 
     ctx.save();
     for (const c of this.clouds) {
@@ -811,7 +844,7 @@ export class GameRenderer {
       const cy = c.y * height;
       const s = c.scale;
 
-      ctx.globalAlpha = c.alpha * (biome.id === 'forest' ? 0.62 : 0.84);
+      ctx.globalAlpha = c.alpha * cloudAlphaMult;
 
       // Pass 1: Cool shadowed underside base for painterly volume
       ctx.fillStyle = shadowColor;
@@ -850,7 +883,9 @@ export class GameRenderer {
       // Pass 4: Crisp hot sunlit rim crest (high quality only)
       if (quality === 'high') {
         ctx.fillStyle = hotEdgeColor;
-        ctx.globalAlpha = c.alpha * (biome.id === 'forest' ? 0.22 : 0.45);
+        ctx.globalAlpha =
+          c.alpha *
+          (biome.id === 'forest' || biome.id === 'tokyo' || biome.id === 'volcano' ? 0.22 : 0.45);
         for (const p of c.puffs) {
           ctx.beginPath();
           ctx.ellipse(
@@ -867,30 +902,32 @@ export class GameRenderer {
       }
     }
 
-    // Gliding distant birds drifting serenely across the upper sunlit sky
-    ctx.strokeStyle =
-      biome.id === 'desert'
-        ? 'rgba(84, 38, 30, 0.68)'
-        : biome.id === 'forest'
-          ? 'rgba(26, 48, 56, 0.58)'
-          : biome.id === 'snow'
-            ? 'rgba(30, 56, 86, 0.55)'
-            : 'rgba(32, 56, 84, 0.64)';
-    ctx.lineCap = 'round';
-    for (const bird of this.birds) {
-      const bx = (((bird.x - camX * 0.000018 + time * bird.speed) % 1.24) + 1.24) % 1.24 - 0.12;
-      const sx = bx * width;
-      const sy = (bird.y + Math.sin(time * 0.85 + bird.flapPhase) * 0.012) * height;
-      // Alternating glide & soft wingbeat cycle
-      const cycle = Math.sin(time * 0.7 + bird.flapPhase);
-      const flap = cycle > -0.25 ? Math.sin(time * bird.flapRate + bird.flapPhase) * 5.2 : -1.5;
-      const span = 11.5 * bird.scale;
-      ctx.lineWidth = 2.0 * bird.scale;
-      ctx.beginPath();
-      ctx.moveTo(sx - span, sy + flap * bird.scale);
-      ctx.quadraticCurveTo(sx - span * 0.45, sy - 4.4 * bird.scale, sx, sy);
-      ctx.quadraticCurveTo(sx + span * 0.45, sy - 4.4 * bird.scale, sx + span, sy + flap * bird.scale);
-      ctx.stroke();
+    // Gliding distant birds drifting serenely across sunlit daytime/sunset skies (omitted in midnight Tokyo & erupting Volcano)
+    if (biome.id !== 'volcano' && biome.id !== 'tokyo') {
+      ctx.strokeStyle =
+        biome.id === 'desert' || biome.id === 'cairo'
+          ? 'rgba(84, 38, 30, 0.68)'
+          : biome.id === 'forest'
+            ? 'rgba(26, 48, 56, 0.58)'
+            : biome.id === 'snow'
+              ? 'rgba(30, 56, 86, 0.55)'
+              : 'rgba(32, 56, 84, 0.64)';
+      ctx.lineCap = 'round';
+      for (const bird of this.birds) {
+        const bx = (((bird.x - camX * 0.000018 + time * bird.speed) % 1.24) + 1.24) % 1.24 - 0.12;
+        const sx = bx * width;
+        const sy = (bird.y + Math.sin(time * 0.85 + bird.flapPhase) * 0.012) * height;
+        // Alternating glide & soft wingbeat cycle
+        const cycle = Math.sin(time * 0.7 + bird.flapPhase);
+        const flap = cycle > -0.25 ? Math.sin(time * bird.flapRate + bird.flapPhase) * 5.2 : -1.5;
+        const span = 11.5 * bird.scale;
+        ctx.lineWidth = 2.0 * bird.scale;
+        ctx.beginPath();
+        ctx.moveTo(sx - span, sy + flap * bird.scale);
+        ctx.quadraticCurveTo(sx - span * 0.45, sy - 4.4 * bird.scale, sx, sy);
+        ctx.quadraticCurveTo(sx + span * 0.45, sy - 4.4 * bird.scale, sx + span, sy + flap * bird.scale);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -1130,11 +1167,16 @@ export class GameRenderer {
       ctx.restore();
     };
 
-    const isArabCity = biome.id === 'baghdad' || biome.id === 'dubai';
-    const isAridOrArabCity = biome.id === 'desert' || isArabCity;
+    const isCustomSkylineWorld =
+      biome.id === 'baghdad' ||
+      biome.id === 'dubai' ||
+      biome.id === 'cairo' ||
+      biome.id === 'volcano' ||
+      biome.id === 'tokyo';
+    const isAridOrCustomWorld = biome.id === 'desert' || isCustomSkylineWorld;
 
-    // Layer 1 & 2: Majestic alpine peaks for mountain worlds; warm low horizon dunes for Baghdad & Dubai
-    if (!isArabCity) {
+    // Layer 1 & 2: Majestic alpine peaks for mountain worlds; tailored low horizon & haze for landmark worlds
+    if (!isCustomSkylineWorld) {
       drawAlpineRange(
         0.04,
         0.56,
@@ -1161,18 +1203,18 @@ export class GameRenderer {
       );
       drawMistBand(0.46, 0.18, biome.fogAlpha * 0.38);
     } else {
-      // Soft atmospheric horizon haze behind Baghdad / Dubai skylines
+      // Soft atmospheric horizon haze behind custom landmark skylines
       drawMistBand(0.42, 0.24, biome.fogAlpha * 0.55);
     }
 
     // Layer 3: Rolling misty forest hills / golden desert sand dunes / Mesopotamian plains
-    const hill3BaseY = isArabCity ? height * 0.64 : height * 0.58;
+    const hill3BaseY = isCustomSkylineWorld ? height * 0.64 : height * 0.58;
     const step3 = 34;
     ctx.beginPath();
     ctx.moveTo(-step3, height);
     for (let sx = -step3; sx <= width + step3 * 2; sx += step3) {
       const wx = sx + camX * 0.19;
-      const amp = isArabCity ? 14 : 34;
+      const amp = isCustomSkylineWorld ? 14 : 34;
       const y =
         hill3BaseY -
         Math.sin(wx * 0.0038 + 0.8) * amp -
@@ -1181,11 +1223,11 @@ export class GameRenderer {
     }
     ctx.lineTo(width + step3 * 2, height);
     ctx.closePath();
-    ctx.fillStyle = isArabCity ? biome.farMountain : forestHillColor;
+    ctx.fillStyle = isCustomSkylineWorld ? biome.farMountain : forestHillColor;
     ctx.fill();
 
-    // Dense 3-tier distant pine silhouettes carpeting Layer 3 (skip in desert, Baghdad, and Dubai)
-    if (!isAridOrArabCity) {
+    // Dense 3-tier distant pine silhouettes carpeting Layer 3 (skip in desert & landmark city/volcano worlds)
+    if (!isAridOrCustomWorld) {
       ctx.fillStyle = mixHex(forestHillColor, biome.treeFar, 0.42);
       const tStep3 = 16;
       const startIdx3 = Math.floor((camX * 0.19 - 60) / tStep3);
@@ -1239,8 +1281,8 @@ export class GameRenderer {
     ctx.fillStyle = nearTreeRidgeColor;
     ctx.fill();
 
-    // Dense swaying 3-tier near conifer forest canopy (skip in desert, Baghdad, and Dubai)
-    if (!isAridOrArabCity) {
+    // Dense swaying 3-tier near conifer forest canopy (skip in desert & landmark city/volcano worlds)
+    if (!isAridOrCustomWorld) {
       ctx.fillStyle = biome.treeFar;
       const treeStep4 = 18;
       const startIdx4 = Math.floor((camX * 0.31 - 80) / treeStep4);
@@ -1383,6 +1425,270 @@ export class GameRenderer {
       }
     }
 
+    // Cairo iconic parallax: Great Pyramids of Giza, Great Sphinx silhouette & shimmering Nile band
+    if (biome.id === 'cairo') {
+      const baseHorizonY = height * 0.62;
+      const hScale = Math.min(1, height / 620);
+      const tileW = 680;
+      const startTile = Math.floor((camX * 0.11 - 280) / tileW);
+      const tiles = Math.ceil((width + 560) / tileW);
+      for (let i = 0; i < tiles; i++) {
+        const tx = (startTile + i) * tileW - camX * 0.11;
+        const drawPyramid = (cx: number, w: number, rawH: number) => {
+          const h = rawH * hScale;
+          // Shadowed left face
+          const leftGrad = ctx.createLinearGradient(cx - w * 0.5, baseHorizonY - h, cx, baseHorizonY);
+          leftGrad.addColorStop(0, '#9B512A');
+          leftGrad.addColorStop(1, '#582917');
+          ctx.fillStyle = leftGrad;
+          ctx.beginPath();
+          ctx.moveTo(cx, baseHorizonY - h);
+          ctx.lineTo(cx - w * 0.5, baseHorizonY + 18);
+          ctx.lineTo(cx + w * 0.1, baseHorizonY + 18);
+          ctx.closePath();
+          ctx.fill();
+
+          // Sunlit golden right face catching Egyptian sunset
+          const rightGrad = ctx.createLinearGradient(cx, baseHorizonY - h, cx + w * 0.5, baseHorizonY);
+          rightGrad.addColorStop(0, '#FDE68A');
+          rightGrad.addColorStop(0.45, '#D98236');
+          rightGrad.addColorStop(1, '#8C431E');
+          ctx.fillStyle = rightGrad;
+          ctx.beginPath();
+          ctx.moveTo(cx, baseHorizonY - h);
+          ctx.lineTo(cx + w * 0.1, baseHorizonY + 18);
+          ctx.lineTo(cx + w * 0.52, baseHorizonY + 18);
+          ctx.closePath();
+          ctx.fill();
+
+          // Subtle stepped limestone courses highlight
+          ctx.strokeStyle = 'rgba(255, 241, 200, 0.16)';
+          ctx.lineWidth = 1.2;
+          for (let c = 1; c <= 5; c++) {
+            const frac = c / 6;
+            const cy = baseHorizonY - h + h * frac;
+            ctx.beginPath();
+            ctx.moveTo(cx + w * 0.1 * frac, cy);
+            ctx.lineTo(cx + w * 0.5 * frac, cy);
+            ctx.stroke();
+          }
+        };
+
+        // Three iconic Pyramids of Giza (Menkaure, Khafre, Khufu)
+        drawPyramid(tx + 125, 165, 118);
+        drawPyramid(tx + 315, 285, 212);
+        drawPyramid(tx + 515, 220, 164);
+
+        // Sculpted Sphinx silhouette resting on mid-plateau
+        const sx = tx + 215;
+        ctx.fillStyle = '#4B2416';
+        ctx.beginPath();
+        ctx.moveTo(sx - 44, baseHorizonY + 12);
+        ctx.lineTo(sx - 38, baseHorizonY - 12 * hScale);
+        ctx.lineTo(sx - 10, baseHorizonY - 18 * hScale);
+        ctx.lineTo(sx + 6, baseHorizonY - 38 * hScale);
+        ctx.lineTo(sx + 22, baseHorizonY - 40 * hScale);
+        ctx.lineTo(sx + 28, baseHorizonY - 22 * hScale);
+        ctx.lineTo(sx + 44, baseHorizonY - 10 * hScale);
+        ctx.lineTo(sx + 48, baseHorizonY + 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Golden Nile Oasis reflection ribbon
+      const nileGrad = ctx.createLinearGradient(0, baseHorizonY - 2, 0, baseHorizonY + 34);
+      nileGrad.addColorStop(0, 'rgba(124, 52, 28, 0.56)');
+      nileGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.34)');
+      nileGrad.addColorStop(1, 'rgba(92, 42, 20, 0)');
+      ctx.fillStyle = nileGrad;
+      ctx.fillRect(0, baseHorizonY - 2, width, 36);
+    }
+
+    // Volcano iconic parallax: Erupting smoking caldera peaks, pulsing craters & glowing lava rivers
+    if (biome.id === 'volcano') {
+      const baseHorizonY = height * 0.63;
+      const hScale = Math.min(1, height / 620);
+      const tileW = 640;
+      const startTile = Math.floor((camX * 0.12 - 260) / tileW);
+      const tiles = Math.ceil((width + 520) / tileW);
+      const pulse = 0.68 + 0.32 * Math.sin(time * 3.1);
+
+      for (let i = 0; i < tiles; i++) {
+        const tx = (startTile + i) * tileW - camX * 0.12;
+        const cones = [
+          { cx: tx + 160, w: 290, h: 175 * hScale, active: false },
+          { cx: tx + 430, w: 390, h: 250 * hScale, active: true },
+        ];
+        for (const cone of cones) {
+          // Rising volcanic ash plume above active caldera
+          if (cone.active) {
+            const smokeR = 128 * hScale;
+            const smokeGrad = ctx.createRadialGradient(
+              cone.cx + Math.sin(time * 0.8 + i) * 14,
+              baseHorizonY - cone.h - 42 * hScale,
+              10 * hScale,
+              cone.cx,
+              baseHorizonY - cone.h - 48 * hScale,
+              smokeR
+            );
+            smokeGrad.addColorStop(0, `rgba(251, 146, 60, ${(0.34 * pulse).toFixed(3)})`);
+            smokeGrad.addColorStop(0.45, 'rgba(56, 26, 24, 0.48)');
+            smokeGrad.addColorStop(1, 'rgba(22, 9, 13, 0)');
+            ctx.fillStyle = smokeGrad;
+            ctx.beginPath();
+            ctx.arc(cone.cx, baseHorizonY - cone.h - 44 * hScale, smokeR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Jagged dark obsidian mountain body
+          const bodyGrad = ctx.createLinearGradient(cone.cx, baseHorizonY - cone.h, cone.cx, baseHorizonY + 20);
+          bodyGrad.addColorStop(0, '#3C181B');
+          bodyGrad.addColorStop(0.55, '#251013');
+          bodyGrad.addColorStop(1, '#14080B');
+          ctx.fillStyle = bodyGrad;
+          ctx.beginPath();
+          ctx.moveTo(cone.cx - cone.w * 0.54, baseHorizonY + 24);
+          ctx.lineTo(cone.cx - cone.w * 0.24, baseHorizonY - cone.h * 0.56);
+          ctx.lineTo(cone.cx - cone.w * 0.11, baseHorizonY - cone.h);
+          ctx.lineTo(cone.cx, baseHorizonY - cone.h + 11 * hScale);
+          ctx.lineTo(cone.cx + cone.w * 0.11, baseHorizonY - cone.h);
+          ctx.lineTo(cone.cx + cone.w * 0.27, baseHorizonY - cone.h * 0.52);
+          ctx.lineTo(cone.cx + cone.w * 0.55, baseHorizonY + 24);
+          ctx.closePath();
+          ctx.fill();
+
+          // Molten crater rim & glowing lava rivers cascading down slope
+          ctx.fillStyle = `rgba(254, 215, 170, ${(0.82 * pulse).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(cone.cx, baseHorizonY - cone.h + 8 * hScale, cone.w * 0.085, 5.2 * hScale, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = `rgba(249, 115, 22, ${(0.76 * pulse).toFixed(3)})`;
+          ctx.lineWidth = cone.active ? 4.2 : 2.6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cone.cx - 4, baseHorizonY - cone.h + 10 * hScale);
+          ctx.quadraticCurveTo(cone.cx - 24, baseHorizonY - cone.h * 0.55, cone.cx - cone.w * 0.18, baseHorizonY + 14);
+          if (cone.active) {
+            ctx.moveTo(cone.cx + 5, baseHorizonY - cone.h + 11 * hScale);
+            ctx.quadraticCurveTo(cone.cx + 32, baseHorizonY - cone.h * 0.45, cone.cx + cone.w * 0.15, baseHorizonY + 14);
+          }
+          ctx.stroke();
+        }
+      }
+      // Glowing molten horizon valley reflection
+      const magmaMist = ctx.createLinearGradient(0, baseHorizonY - 12, 0, baseHorizonY + 40);
+      magmaMist.addColorStop(0, 'rgba(234, 88, 12, 0)');
+      magmaMist.addColorStop(0.5, `rgba(249, 115, 22, ${(0.32 * pulse).toFixed(3)})`);
+      magmaMist.addColorStop(1, 'rgba(124, 45, 18, 0)');
+      ctx.fillStyle = magmaMist;
+      ctx.fillRect(0, baseHorizonY - 12, width, 52);
+    }
+
+    // Tokyo Night iconic parallax: Snow-capped Mount Fuji + illuminated crimson Tokyo Tower + cyber-neon skyline
+    if (biome.id === 'tokyo') {
+      const baseHorizonY = height * 0.62;
+      const hScale = Math.min(1, height / 620);
+      // Distant majestic Mount Fuji (slow parallax so it anchors the horizon)
+      const fujiTile = 920;
+      const fujiStart = Math.floor((camX * 0.055 - 320) / fujiTile);
+      const fujiCount = Math.ceil((width + 640) / fujiTile);
+      for (let i = 0; i < fujiCount; i++) {
+        const fx = (fujiStart + i) * fujiTile + 420 - camX * 0.055;
+        const fw = 460;
+        const fh = 225 * hScale;
+        const fujiGrad = ctx.createLinearGradient(fx, baseHorizonY - fh, fx, baseHorizonY + 12);
+        fujiGrad.addColorStop(0, '#312E68');
+        fujiGrad.addColorStop(0.55, '#1B1D47');
+        fujiGrad.addColorStop(1, '#111330');
+        ctx.fillStyle = fujiGrad;
+        ctx.beginPath();
+        ctx.moveTo(fx - fw * 0.56, baseHorizonY + 16);
+        ctx.quadraticCurveTo(fx - fw * 0.2, baseHorizonY - fh * 0.42, fx - 32, baseHorizonY - fh);
+        ctx.lineTo(fx + 32, baseHorizonY - fh);
+        ctx.quadraticCurveTo(fx + fw * 0.2, baseHorizonY - fh * 0.42, fx + fw * 0.56, baseHorizonY + 16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Moonlit pink-white snow cap on Mount Fuji
+        ctx.fillStyle = 'rgba(244, 238, 255, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(fx - 32, baseHorizonY - fh);
+        ctx.lineTo(fx + 32, baseHorizonY - fh);
+        ctx.lineTo(fx + 76, baseHorizonY - fh * 0.63);
+        ctx.lineTo(fx + 44, baseHorizonY - fh * 0.72);
+        ctx.lineTo(fx + 18, baseHorizonY - fh * 0.6);
+        ctx.lineTo(fx - 12, baseHorizonY - fh * 0.71);
+        ctx.lineTo(fx - 42, baseHorizonY - fh * 0.6);
+        ctx.lineTo(fx - 76, baseHorizonY - fh * 0.64);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Tokyo Neon Skyline & Crimson-White Tokyo Tower
+      const tileW = 640;
+      const startTile = Math.floor((camX * 0.14 - 240) / tileW);
+      const tiles = Math.ceil((width + 480) / tileW);
+      for (let i = 0; i < tiles; i++) {
+        const tx = (startTile + i) * tileW - camX * 0.14;
+        const towers = [
+          { x: 18, w: 50, h: 152 * hScale, neon: '#F43F5E' },
+          { x: 80, w: 62, h: 196 * hScale, neon: '#38BDF8' },
+          { x: 156, w: 46, h: 128 * hScale, neon: '#A855F7' },
+          { x: 388, w: 54, h: 174 * hScale, neon: '#38BDF8' },
+          { x: 456, w: 66, h: 204 * hScale, neon: '#EC4899' },
+          { x: 536, w: 52, h: 144 * hScale, neon: '#FBBF24' },
+        ];
+        for (const tw of towers) {
+          ctx.fillStyle = '#0F152D';
+          ctx.fillRect(tx + tw.x, baseHorizonY - tw.h, tw.w, tw.h + 24);
+          // Neon rooftop sign bar
+          ctx.fillStyle = tw.neon;
+          ctx.fillRect(tx + tw.x + 4, baseHorizonY - tw.h - 4, tw.w - 8, 3.5);
+          // Vertical cyberpunk neon edge strip
+          ctx.globalAlpha = 0.72;
+          ctx.fillRect(tx + tw.x + 3, baseHorizonY - tw.h + 8, 2.5, Math.max(8, tw.h - 14));
+          // Illuminated office window rows
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.34)';
+          for (let wy = baseHorizonY - tw.h + 14; wy < baseHorizonY - 12; wy += 13) {
+            ctx.fillRect(tx + tw.x + 10, wy, tw.w - 18, 2.4);
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        // Iconic Red & White Illuminated Tokyo Tower Lattice
+        const kx = tx + 296;
+        const kh = 264 * hScale;
+        ctx.strokeStyle = '#EF4444';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(kx - 42, baseHorizonY + 18);
+        ctx.quadraticCurveTo(kx - 16, baseHorizonY - kh * 0.45, kx - 3, baseHorizonY - kh);
+        ctx.moveTo(kx + 42, baseHorizonY + 18);
+        ctx.quadraticCurveTo(kx + 16, baseHorizonY - kh * 0.45, kx + 3, baseHorizonY - kh);
+        ctx.stroke();
+
+        // White observation decks & cross-beams
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillRect(kx - 22, baseHorizonY - kh * 0.46, 44, 9 * hScale);
+        ctx.fillRect(kx - 12, baseHorizonY - kh * 0.74, 24, 7 * hScale);
+        ctx.fillStyle = '#FB7185';
+        const spireH = 22 * hScale;
+        ctx.fillRect(kx - 2, baseHorizonY - kh - spireH, 4, spireH + 2);
+
+        // Glowing crimson tower beacon
+        const beacon = 0.55 + 0.45 * Math.sin(time * 5.2 + i);
+        const beaconY = baseHorizonY - kh - spireH;
+        const bg = ctx.createRadialGradient(kx, beaconY, 1, kx, beaconY, 20 * hScale);
+        bg.addColorStop(0, `rgba(255, 255, 255, ${beacon.toFixed(3)})`);
+        bg.addColorStop(0.45, `rgba(244, 63, 94, ${(beacon * 0.72).toFixed(3)})`);
+        bg.addColorStop(1, 'rgba(244, 63, 94, 0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(kx, beaconY, 20 * hScale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     // Stronger atmospheric separation haze directly behind the mid-ground & 2.5D road plane
     drawMistBand(0.55, 0.24, Math.min(0.68, biome.fogAlpha * 0.56 + 0.14));
   }
@@ -1415,8 +1721,8 @@ export class GameRenderer {
       fogBlend * 0.75
     );
 
-    // Seat roadside props slightly behind the driving plane on the 2.5D far road verge
-    const farVergeYOffset = -15;
+    // Seat roadside props cleanly behind the deeper 2.5D driving plane on the far road verge
+    const farVergeYOffset = -23;
 
     for (let i = 0; i < props.length; i++) {
       const p = props[i];
@@ -1692,9 +1998,10 @@ export class GameRenderer {
           ctx.stroke();
         }
       } else if (p.type === 'lamp') {
-        // Modern Dubai highway curved LED streetlamp with warm amber glow
+        // Modern Dubai amber or Tokyo neon cyan/magenta curved LED streetlamp
         const h = 84 * p.scale;
-        ctx.strokeStyle = '#64748B';
+        const isTokyo = biome.id === 'tokyo';
+        ctx.strokeStyle = isTokyo ? '#334155' : '#64748B';
         ctx.lineWidth = 4.2 * p.scale;
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -1705,21 +2012,28 @@ export class GameRenderer {
 
         const lx = p.x + 18 * p.scale;
         const ly = y - h;
-        const glow = ctx.createRadialGradient(lx, ly + 4, 2, lx, ly + 10, 32 * p.scale);
-        glow.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
-        glow.addColorStop(0.5, 'rgba(245, 158, 11, 0.22)');
-        glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        const glow = ctx.createRadialGradient(lx, ly + 4, 2, lx, ly + 10, 34 * p.scale);
+        if (isTokyo) {
+          const isPink = p.seed > 0.5;
+          glow.addColorStop(0, isPink ? 'rgba(244, 114, 182, 0.84)' : 'rgba(56, 189, 248, 0.84)');
+          glow.addColorStop(0.5, isPink ? 'rgba(236, 72, 153, 0.28)' : 'rgba(14, 165, 233, 0.28)');
+          glow.addColorStop(1, 'rgba(14, 165, 233, 0)');
+        } else {
+          glow.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+          glow.addColorStop(0.5, 'rgba(245, 158, 11, 0.22)');
+          glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        }
         ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(lx, ly + 8, 32 * p.scale, 0, Math.PI * 2);
+        ctx.arc(lx, ly + 8, 34 * p.scale, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = '#FEF9C3';
+        ctx.fillStyle = isTokyo ? '#F0F9FF' : '#FEF9C3';
         ctx.beginPath();
         ctx.roundRect(lx - 7 * p.scale, ly - 2.5, 14 * p.scale, 5, 2.5);
         ctx.fill();
       } else if (p.type === 'arch') {
-        // Heritage Baghdad sandstone archway silhouette beside the road
+        // Heritage Baghdad / Cairo sandstone archway silhouette beside the road
         const w = 48 * p.scale;
         const h = 62 * p.scale;
         ctx.fillStyle = '#9C6843';
@@ -1741,6 +2055,131 @@ export class GameRenderer {
         // Warm ochre top cornice band
         ctx.fillStyle = '#D99B43';
         ctx.fillRect(p.x - w * 0.54, y - h - 5, w * 1.08, 6);
+      } else if (p.type === 'obelisk') {
+        // Ancient Egyptian Granite Obelisk with golden pyramidion cap
+        const h = 82 * p.scale;
+        const baseW = 18 * p.scale;
+        const topW = 10 * p.scale;
+
+        ctx.fillStyle = 'rgba(0,0,0,0.24)';
+        ctx.beginPath();
+        ctx.ellipse(p.x - 5 * p.scale, y + 4, baseW * 0.95, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pedestal
+        ctx.fillStyle = '#7C4B2A';
+        ctx.fillRect(p.x - baseW * 0.78, y - 8 * p.scale, baseW * 1.56, 12 * p.scale);
+
+        // Tapered shaft (shaded left + sunlit right)
+        ctx.fillStyle = '#9C6639';
+        ctx.beginPath();
+        ctx.moveTo(p.x - baseW * 0.5, y - 6 * p.scale);
+        ctx.lineTo(p.x - topW * 0.5, y - h * 0.86);
+        ctx.lineTo(p.x, y - h * 0.86);
+        ctx.lineTo(p.x, y - 6 * p.scale);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#D49A5E';
+        ctx.beginPath();
+        ctx.moveTo(p.x, y - 6 * p.scale);
+        ctx.lineTo(p.x, y - h * 0.86);
+        ctx.lineTo(p.x + topW * 0.5, y - h * 0.86);
+        ctx.lineTo(p.x + baseW * 0.5, y - 6 * p.scale);
+        ctx.closePath();
+        ctx.fill();
+
+        // Gilded pyramidion cap catching sunset light
+        ctx.fillStyle = '#FACC15';
+        ctx.beginPath();
+        ctx.moveTo(p.x - topW * 0.5, y - h * 0.86);
+        ctx.lineTo(p.x, y - h);
+        ctx.lineTo(p.x + topW * 0.5, y - h * 0.86);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle engraved hieroglyph gold lines
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.55)';
+        for (let r = 0; r < 4; r++) {
+          ctx.fillRect(p.x - 2.2 * p.scale, y - h * (0.28 + r * 0.14), 4.4 * p.scale, 2.2 * p.scale);
+        }
+      } else if (p.type === 'lava_vent') {
+        // Jagged volcanic basalt fumarole with pulsing glowing magma core
+        const w = 34 * p.scale;
+        const h = 36 * p.scale;
+        const glowPulse = 0.65 + 0.35 * Math.sin(time * 4.5 + p.seed * 12);
+
+        const magmaHalo = ctx.createRadialGradient(p.x, y - h * 0.72, 2, p.x, y - h * 0.72, 34 * p.scale);
+        magmaHalo.addColorStop(0, `rgba(254, 215, 170, ${(0.75 * glowPulse).toFixed(3)})`);
+        magmaHalo.addColorStop(0.45, `rgba(249, 115, 22, ${(0.42 * glowPulse).toFixed(3)})`);
+        magmaHalo.addColorStop(1, 'rgba(234, 88, 12, 0)');
+        ctx.fillStyle = magmaHalo;
+        ctx.beginPath();
+        ctx.arc(p.x, y - h * 0.72, 34 * p.scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#241B1E';
+        ctx.beginPath();
+        ctx.moveTo(p.x - w * 0.55, y + 6);
+        ctx.lineTo(p.x - w * 0.34, y - h * 0.78);
+        ctx.lineTo(p.x - w * 0.16, y - h);
+        ctx.lineTo(p.x + w * 0.16, y - h);
+        ctx.lineTo(p.x + w * 0.38, y - h * 0.72);
+        ctx.lineTo(p.x + w * 0.58, y + 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing molten vent crack
+        ctx.fillStyle = '#F97316';
+        ctx.beginPath();
+        ctx.ellipse(p.x, y - h + 2, w * 0.17, 3.6 * p.scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.ellipse(p.x, y - h + 2, w * 0.09, 2.0 * p.scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.type === 'torii') {
+        // Iconic Crimson Japanese Torii Gate with glowing warm paper lantern
+        const w = 54 * p.scale;
+        const h = 68 * p.scale;
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(p.x, y + 4, w * 0.52, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Vermilion pillars + lower tie beam (nuki)
+        ctx.fillStyle = '#DC2626';
+        ctx.fillRect(p.x - w * 0.34, y - h * 0.86, 6.2 * p.scale, h * 0.92);
+        ctx.fillRect(p.x + w * 0.34 - 6.2 * p.scale, y - h * 0.86, 6.2 * p.scale, h * 0.92);
+        ctx.fillRect(p.x - w * 0.44, y - h * 0.68, w * 0.88, 5.5 * p.scale);
+        ctx.fillRect(p.x - w * 0.5, y - h * 0.88, w, 6.5 * p.scale);
+
+        // Dark curved top kasagi beam
+        ctx.fillStyle = '#1E1B2E';
+        ctx.beginPath();
+        ctx.moveTo(p.x - w * 0.58, y - h * 0.94);
+        ctx.quadraticCurveTo(p.x, y - h * 0.86, p.x + w * 0.58, y - h * 0.94);
+        ctx.lineTo(p.x + w * 0.54, y - h * 0.86);
+        ctx.quadraticCurveTo(p.x, y - h * 0.8, p.x - w * 0.54, y - h * 0.86);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm glowing chochin lantern hanging in center
+        const lanY = y - h * 0.54;
+        const lanGlow = ctx.createRadialGradient(p.x, lanY, 1, p.x, lanY, 16 * p.scale);
+        lanGlow.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+        lanGlow.addColorStop(0.55, 'rgba(244, 63, 94, 0.28)');
+        lanGlow.addColorStop(1, 'rgba(244, 63, 94, 0)');
+        ctx.fillStyle = lanGlow;
+        ctx.beginPath();
+        ctx.arc(p.x, lanY, 16 * p.scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.ellipse(p.x, lanY, 3.8 * p.scale, 5.2 * p.scale, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
@@ -2181,11 +2620,40 @@ export class GameRenderer {
       }
     }
 
-    // 2.5D EXTRUDED HILLSIDE ROAD RIBBON (receding gently behind the front collision edge)
-    const roadBackOffsetY = -17;
-    const roadFarGrassTopY = -21;
+    // Volcano special: Glowing pulsing molten magma veins inside dark basalt subsoil!
+    if (biome.id === 'volcano') {
+      const magmaPulse = 0.65 + 0.35 * Math.sin(time * 3.6);
+      const veinStep = 140;
+      const firstVein = Math.floor(startX / veinStep);
+      const lastVein = Math.ceil(endX / veinStep);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(249, 115, 22, ${(0.52 * magmaPulse).toFixed(3)})`;
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      for (let vx = firstVein; vx <= lastVein; vx++) {
+        const wx = vx * veinStep + hash2D(vx, 811) * 52;
+        const gy = sim.terrain.getGroundHeight(wx);
+        const y0 = gy + 44 + hash2D(vx, 821) * 55;
+        if (y0 > bottomY) continue;
+        const len = 68 + hash2D(vx, 827) * 84;
+        ctx.moveTo(wx, y0);
+        ctx.lineTo(wx + len * 0.42, y0 + 18);
+        ctx.lineTo(wx + len, y0 + 6);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(254, 240, 138, ${(0.74 * magmaPulse).toFixed(3)})`;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    // Far-side grassy verge strip framing the back edge of the 2.5D track
+    // 2.5D EXTRUDED HILLSIDE ROAD RIBBON (deep perspective road deck + 3D far-side guardrails)
+    const roadBackOffsetY = -26;
+    const roadFarGrassTopY = -30;
+    const isPavedHighway = biome.id === 'dubai' || biome.id === 'tokyo';
+
+    // Far-side grassy/curb verge strip framing the back edge of the deeper 2.5D track
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
@@ -2197,44 +2665,155 @@ export class GameRenderer {
       ctx.lineTo(p.x, p.y + roadBackOffsetY + 2);
     }
     ctx.closePath();
-    ctx.fillStyle = mixHex(biome.grassTop, biome.fogColor, 0.22);
+    ctx.fillStyle = isPavedHighway
+      ? biome.id === 'tokyo'
+        ? '#1E2540'
+        : '#334155'
+      : mixHex(biome.grassTop, biome.fogColor, 0.22);
     ctx.fill();
 
-    // Subtle recessed far-side sunlit verge highlight
+    // Subtle recessed far-side sunlit verge / curb highlight
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
       if (i === 0) ctx.moveTo(p.x, p.y + roadFarGrassTopY);
       else ctx.lineTo(p.x, p.y + roadFarGrassTopY);
     }
-    ctx.strokeStyle = mixHex(biome.grassHighlight, biome.fogColor, 0.24);
-    ctx.lineWidth = 2;
+    ctx.strokeStyle =
+      biome.id === 'tokyo'
+        ? 'rgba(56, 189, 248, 0.65)'
+        : biome.id === 'dubai'
+          ? 'rgba(251, 191, 36, 0.58)'
+          : biome.id === 'volcano'
+            ? 'rgba(251, 146, 60, 0.44)'
+            : mixHex(biome.grassHighlight, biome.fogColor, 0.24);
+    ctx.lineWidth = 2.2;
     ctx.lineJoin = 'round';
     ctx.stroke();
 
-    // Angled 2.5D dirt/gravel/sand/snow track surface ribbon where the vehicle drives
+    // 3D FAR-SIDE GUARDRAIL / FENCE / BALUSTRADE RIBBON for strong 2.5D spatial depth
+    const railPostStep = isPavedHighway ? 68 : 82;
+    const firstPost = Math.floor(startX / railPostStep);
+    const lastPost = Math.ceil(endX / railPostStep);
+    const railHeight = isPavedHighway ? 12 : biome.id === 'cairo' || biome.id === 'baghdad' ? 11 : 10;
+
+    // Continuous far-side horizontal rail/beam
+    if (biome.id !== 'desert') {
+      ctx.save();
+      ctx.beginPath();
+      let startedRail = false;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (sim.terrain.getBridgeAt(p.x)) {
+          startedRail = false;
+          continue;
+        }
+        const ry = p.y + roadFarGrassTopY - railHeight + 3;
+        if (!startedRail) {
+          ctx.moveTo(p.x, ry);
+          startedRail = true;
+        } else {
+          ctx.lineTo(p.x, ry);
+        }
+      }
+      ctx.strokeStyle =
+        biome.id === 'tokyo'
+          ? 'rgba(244, 63, 94, 0.72)'
+          : biome.id === 'dubai'
+            ? 'rgba(148, 163, 184, 0.75)'
+            : biome.id === 'volcano'
+              ? 'rgba(74, 55, 58, 0.8)'
+              : biome.id === 'cairo' || biome.id === 'baghdad'
+                ? 'rgba(196, 148, 92, 0.72)'
+                : biome.id === 'snow'
+                  ? 'rgba(203, 225, 244, 0.76)'
+                  : 'rgba(110, 78, 48, 0.68)';
+      ctx.lineWidth = isPavedHighway ? 2.8 : 2.3;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Vertical guardrail / fence posts anchored onto far verge
+      for (let pi = firstPost; pi <= lastPost; pi++) {
+        const px = pi * railPostStep;
+        if (sim.terrain.getBridgeAt(px)) continue;
+        const py = sim.terrain.getGroundHeight(px) + roadFarGrassTopY + 1;
+        ctx.fillStyle =
+          isPavedHighway
+            ? '#475569'
+            : biome.id === 'volcano'
+              ? '#332528'
+              : biome.id === 'cairo' || biome.id === 'baghdad'
+                ? '#A46F3E'
+                : '#5C4028';
+        ctx.fillRect(px - 1.6, py - railHeight, 3.2, railHeight + 1);
+        if (biome.id === 'tokyo' || biome.id === 'dubai') {
+          ctx.fillStyle = biome.id === 'tokyo' ? '#38BDF8' : '#FDE047';
+          ctx.fillRect(px - 1.4, py - railHeight + 1, 2.8, 2.4);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Angled 2.5D track surface ribbon where the vehicle drives
     const trackSurfaceBase =
       biome.id === 'desert'
         ? '#D19147'
-        : biome.id === 'forest'
-          ? '#6D5B47'
-          : biome.id === 'snow'
-            ? '#BFD9EE'
-            : '#A87D51';
+        : biome.id === 'cairo'
+          ? '#CF964E'
+          : biome.id === 'baghdad'
+            ? '#B58352'
+            : biome.id === 'forest'
+              ? '#6A5845'
+              : biome.id === 'snow'
+                ? '#BFD9EE'
+                : biome.id === 'volcano'
+                  ? '#352D32'
+                  : biome.id === 'tokyo'
+                    ? '#1F2538'
+                    : biome.id === 'dubai'
+                      ? '#333C4F'
+                      : '#A87D51';
+    const trackSurfaceBack = mixHex(trackSurfaceBase, '#0D111A', isPavedHighway ? 0.28 : 0.18);
     const trackSurfaceLit =
       biome.id === 'desert'
         ? '#EAB267'
-        : biome.id === 'forest'
-          ? '#826E58'
-          : biome.id === 'snow'
-            ? '#E6F3FC'
-            : '#C49A6B';
+        : biome.id === 'cairo'
+          ? '#ECC27B'
+          : biome.id === 'baghdad'
+            ? '#D2A16B'
+            : biome.id === 'forest'
+              ? '#826E58'
+              : biome.id === 'snow'
+                ? '#E6F3FC'
+                : biome.id === 'volcano'
+                  ? '#52444B'
+                  : biome.id === 'tokyo'
+                    ? '#3A4668'
+                    : biome.id === 'dubai'
+                      ? '#52607A'
+                      : '#C49A6B';
 
+    // Back half of 2.5D road plane (slightly darker recessed perspective band)
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
       if (i === 0) ctx.moveTo(p.x, p.y + roadBackOffsetY);
       else ctx.lineTo(p.x, p.y + roadBackOffsetY);
+    }
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      ctx.lineTo(p.x, p.y + roadBackOffsetY * 0.48);
+    }
+    ctx.closePath();
+    ctx.fillStyle = trackSurfaceBack;
+    ctx.fill();
+
+    // Front half of 2.5D road plane (full lit driving lane)
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y + roadBackOffsetY * 0.5);
+      else ctx.lineTo(p.x, p.y + roadBackOffsetY * 0.5);
     }
     for (let i = pts.length - 1; i >= 0; i--) {
       const p = pts[i];
@@ -2244,35 +2823,91 @@ export class GameRenderer {
     ctx.fillStyle = trackSurfaceBase;
     ctx.fill();
 
-    // Sunlit center crown along the 2.5D road ribbon
+    // Dynamic slope-reactive directional light sheen across the 2.5D road plane
+    ctx.save();
+    for (let i = 0; i < pts.length - 1; i += 2) {
+      const p0 = pts[i];
+      const p1 = pts[Math.min(pts.length - 1, i + 2)];
+      const slope = (p1.y - p0.y) / Math.max(1, p1.x - p0.x);
+      if (Math.abs(slope) < 0.04) continue;
+      // Uphill faces upper-right sunlight -> bright specular highlight; downhill -> subtle cool shade
+      const strength = Math.min(0.2, Math.abs(slope) * 0.24);
+      ctx.fillStyle =
+        slope < 0
+          ? biome.id === 'tokyo'
+            ? `rgba(125, 211, 252, ${(strength * 0.85).toFixed(3)})`
+            : `rgba(255, 244, 214, ${strength.toFixed(3)})`
+          : `rgba(8, 12, 22, ${(strength * 0.9).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y + roadBackOffsetY + 1);
+      ctx.lineTo(p1.x, p1.y + roadBackOffsetY + 1);
+      ctx.lineTo(p1.x, p1.y - 2);
+      ctx.lineTo(p0.x, p0.y - 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Sunlit / neon center crown along the deeper 2.5D road ribbon
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
-      if (i === 0) ctx.moveTo(p.x, p.y - 11);
-      else ctx.lineTo(p.x, p.y - 11);
+      if (i === 0) ctx.moveTo(p.x, p.y - 14);
+      else ctx.lineTo(p.x, p.y - 14);
     }
     ctx.strokeStyle = trackSurfaceLit;
-    ctx.lineWidth = 5.5;
+    ctx.lineWidth = 6.2;
     ctx.lineJoin = 'round';
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = isPavedHighway ? 0.34 : 0.52;
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // Dual recessed tire-rut wheel tracks along the extruded 2.5D road surface
-    ctx.strokeStyle = 'rgba(42, 24, 12, 0.24)';
-    ctx.lineWidth = 2.6;
-    ctx.lineJoin = 'round';
-    for (const rutOffset of [-13.5, -6.2]) {
+    if (isPavedHighway) {
+      // Crisp dashed highway lane markings for Dubai & Tokyo expressways
+      ctx.save();
+      ctx.strokeStyle = biome.id === 'tokyo' ? 'rgba(56, 189, 248, 0.72)' : 'rgba(254, 240, 138, 0.74)';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([24, 20]);
+      ctx.lineJoin = 'round';
       ctx.beginPath();
       for (let i = 0; i < pts.length; i++) {
         const p = pts[i];
-        if (i === 0) ctx.moveTo(p.x, p.y + rutOffset);
-        else ctx.lineTo(p.x, p.y + rutOffset);
+        if (i === 0) ctx.moveTo(p.x, p.y - 13.5);
+        else ctx.lineTo(p.x, p.y - 13.5);
       }
       ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Wet neon horizon reflection ribbon along Tokyo midnight asphalt
+      if (biome.id === 'tokyo') {
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.28)';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          if (i === 0) ctx.moveTo(p.x, p.y - 6.5);
+          else ctx.lineTo(p.x, p.y - 6.5);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else {
+      // Dual recessed tire-rut wheel tracks along the extruded 2.5D off-road surface
+      ctx.strokeStyle = biome.id === 'volcano' ? 'rgba(12, 8, 10, 0.38)' : 'rgba(42, 24, 12, 0.25)';
+      ctx.lineWidth = 2.8;
+      ctx.lineJoin = 'round';
+      for (const rutOffset of [-18.5, -8.5]) {
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          if (i === 0) ctx.moveTo(p.x, p.y + rutOffset);
+          else ctx.lineTo(p.x, p.y + rutOffset);
+        }
+        ctx.stroke();
+      }
     }
 
-    // Scattered fine gravel specks & track stones resting on the 2.5D road surface
+    // Scattered fine gravel specks & glowing volcanic embers resting on the 2.5D road surface
     const gravelStep = 28;
     const firstGravel = Math.floor(startX / gravelStep);
     const lastGravel = Math.ceil(endX / gravelStep);
@@ -2281,33 +2916,42 @@ export class GameRenderer {
       if (gr < 0.35) continue;
       const gx = gi * gravelStep + hash2D(gi, 523) * gravelStep;
       if (sim.terrain.getBridgeAt(gx)) continue;
-      const gy = sim.terrain.getGroundHeight(gx) - 4.5 - hash2D(gi, 541) * 11;
-      ctx.fillStyle = gr > 0.72 ? 'rgba(255, 244, 224, 0.32)' : 'rgba(38, 22, 12, 0.28)';
+      const gy = sim.terrain.getGroundHeight(gx) - 5.5 - hash2D(gi, 541) * 16;
+      ctx.fillStyle =
+        biome.id === 'volcano' && gr > 0.78
+          ? 'rgba(251, 146, 60, 0.62)'
+          : biome.id === 'tokyo' && gr > 0.76
+            ? 'rgba(56, 189, 248, 0.32)'
+            : gr > 0.72
+              ? 'rgba(255, 244, 224, 0.32)'
+              : 'rgba(38, 22, 12, 0.28)';
       ctx.beginPath();
       ctx.ellipse(gx, gy, 2.2 + (gr - 0.35) * 3.5, 1.1, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Subtle far-side swaying grass blades lining the back edge of the road
+    // Subtle far-side swaying grass blades lining the back edge of natural roads
     const tuftStep = 20;
     const firstTuft = Math.floor(startX / tuftStep);
     const lastTuft = Math.ceil(endX / tuftStep);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = mixHex(biome.grassTop, biome.fogColor, 0.24);
-    ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    for (let idx = firstTuft; idx <= lastTuft; idx++) {
-      const tx = idx * tuftStep + 7;
-      if (sim.terrain.getBridgeAt(tx)) continue;
-      const r = hash2D(idx, 131);
-      if (r > 0.62) continue;
-      const ty = sim.terrain.getGroundHeight(tx) + roadFarGrassTopY + 1;
-      const sway = Math.sin(time * 2.2 + idx * 0.65) * 2;
-      const h1 = 5.5 + r * 7;
-      ctx.moveTo(tx, ty);
-      ctx.quadraticCurveTo(tx + sway * 0.4, ty - h1 * 0.6, tx - 2 + sway, ty - h1);
+    if (!isPavedHighway && biome.id !== 'volcano') {
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = mixHex(biome.grassTop, biome.fogColor, 0.24);
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      for (let idx = firstTuft; idx <= lastTuft; idx++) {
+        const tx = idx * tuftStep + 7;
+        if (sim.terrain.getBridgeAt(tx)) continue;
+        const r = hash2D(idx, 131);
+        if (r > 0.62) continue;
+        const ty = sim.terrain.getGroundHeight(tx) + roadFarGrassTopY + 1;
+        const sway = Math.sin(time * 2.2 + idx * 0.65) * 2;
+        const h1 = 5.5 + r * 7;
+        ctx.moveTo(tx, ty);
+        ctx.quadraticCurveTo(tx + sway * 0.4, ty - h1 * 0.6, tx - 2 + sway, ty - h1);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
 
     // BEVELLED FRONT CLIFF-EDGE SHADOW cast sharply onto rocky subsoil below overhang
     ctx.beginPath();
@@ -2382,56 +3026,58 @@ export class GameRenderer {
     ctx.lineJoin = 'round';
     ctx.stroke();
 
-    // Deeper shaded back grass blades along front verge
-    ctx.strokeStyle = biome.grassTop;
-    ctx.lineWidth = 2.1;
-    ctx.beginPath();
-    for (let idx = firstTuft; idx <= lastTuft; idx++) {
-      const tx = idx * tuftStep;
-      if (sim.terrain.getBridgeAt(tx)) continue;
-      const r = hash2D(idx, 17);
-      if (r > 0.78) continue;
-      const ty = sim.terrain.getGroundHeight(tx);
-      const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.5;
-      const h1 = 6.5 + r * 8.5;
-      ctx.moveTo(tx - 2, ty - 1.5);
-      ctx.quadraticCurveTo(tx - 3 + sway * 0.5, ty - 2 - h1 * 0.6, tx - 5 + sway, ty - 2 - h1);
-    }
-    ctx.stroke();
-
-    // Sunlit foreground swaying grass tufts along front cliff lip
-    ctx.strokeStyle = biome.grassHighlight;
-    ctx.lineWidth = 1.85;
-    ctx.beginPath();
-    for (let idx = firstTuft; idx <= lastTuft; idx++) {
-      const tx = idx * tuftStep;
-      if (sim.terrain.getBridgeAt(tx)) continue;
-      const r = hash2D(idx, 17);
-      if (r > 0.76) continue;
-      const ty = sim.terrain.getGroundHeight(tx);
-      const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.6;
-      const h1 = 6 + r * 8;
-      const h2 = 5 + hash2D(idx, 29) * 6.5;
-      ctx.moveTo(tx, ty - 2);
-      ctx.quadraticCurveTo(tx + sway * 0.4, ty - 2 - h1 * 0.55, tx - 2.5 + sway, ty - 2 - h1);
-      ctx.moveTo(tx + 2.5, ty - 2);
-      ctx.quadraticCurveTo(tx + 4 + sway * 0.5, ty - 2 - h2 * 0.55, tx + 6 + sway * 1.1, ty - 2 - h2);
-    }
-    ctx.stroke();
-
-    // Subtle meadow micro-flowers nestled into grass tufts
-    for (let idx = firstTuft; idx <= lastTuft; idx++) {
-      const fr = hash2D(idx, 73);
-      if (fr < 0.85) continue;
-      const fx = idx * tuftStep + 4;
-      if (sim.terrain.getBridgeAt(fx)) continue;
-      const fy = sim.terrain.getGroundHeight(fx) - 7 - (fr - 0.85) * 26;
-      const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.1;
-      ctx.fillStyle =
-        fr > 0.94 ? '#FB7185' : fr > 0.89 ? '#FEF08A' : biome.id === 'desert' ? '#FDBA74' : '#F8FAFC';
+    if (!isPavedHighway && biome.id !== 'volcano') {
+      // Deeper shaded back grass blades along front verge
+      ctx.strokeStyle = biome.grassTop;
+      ctx.lineWidth = 2.1;
       ctx.beginPath();
-      ctx.arc(fx + sway, fy, 2.3, 0, Math.PI * 2);
-      ctx.fill();
+      for (let idx = firstTuft; idx <= lastTuft; idx++) {
+        const tx = idx * tuftStep;
+        if (sim.terrain.getBridgeAt(tx)) continue;
+        const r = hash2D(idx, 17);
+        if (r > 0.78) continue;
+        const ty = sim.terrain.getGroundHeight(tx);
+        const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.5;
+        const h1 = 6.5 + r * 8.5;
+        ctx.moveTo(tx - 2, ty - 1.5);
+        ctx.quadraticCurveTo(tx - 3 + sway * 0.5, ty - 2 - h1 * 0.6, tx - 5 + sway, ty - 2 - h1);
+      }
+      ctx.stroke();
+
+      // Sunlit foreground swaying grass tufts along front cliff lip
+      ctx.strokeStyle = biome.grassHighlight;
+      ctx.lineWidth = 1.85;
+      ctx.beginPath();
+      for (let idx = firstTuft; idx <= lastTuft; idx++) {
+        const tx = idx * tuftStep;
+        if (sim.terrain.getBridgeAt(tx)) continue;
+        const r = hash2D(idx, 17);
+        if (r > 0.76) continue;
+        const ty = sim.terrain.getGroundHeight(tx);
+        const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.6;
+        const h1 = 6 + r * 8;
+        const h2 = 5 + hash2D(idx, 29) * 6.5;
+        ctx.moveTo(tx, ty - 2);
+        ctx.quadraticCurveTo(tx + sway * 0.4, ty - 2 - h1 * 0.55, tx - 2.5 + sway, ty - 2 - h1);
+        ctx.moveTo(tx + 2.5, ty - 2);
+        ctx.quadraticCurveTo(tx + 4 + sway * 0.5, ty - 2 - h2 * 0.55, tx + 6 + sway * 1.1, ty - 2 - h2);
+      }
+      ctx.stroke();
+
+      // Subtle meadow micro-flowers nestled into grass tufts
+      for (let idx = firstTuft; idx <= lastTuft; idx++) {
+        const fr = hash2D(idx, 73);
+        if (fr < 0.85) continue;
+        const fx = idx * tuftStep + 4;
+        if (sim.terrain.getBridgeAt(fx)) continue;
+        const fy = sim.terrain.getGroundHeight(fx) - 7 - (fr - 0.85) * 26;
+        const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.1;
+        ctx.fillStyle =
+          fr > 0.94 ? '#FB7185' : fr > 0.89 ? '#FEF08A' : biome.id === 'desert' || biome.id === 'cairo' ? '#FDBA74' : '#F8FAFC';
+        ctx.beginPath();
+        ctx.arc(fx + sway, fy, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
@@ -3004,22 +3650,40 @@ export class GameRenderer {
     const slopeAngle = Math.atan2(norm.nx, -norm.ny);
     // Directional sunlight comes from upper-right -> cast shadow slightly left & across the 2.5D extruded road
     const dirShiftX = -7 - Math.min(26, altitude * 0.14);
-    const roadCenterYOffset = -5;
+    const roadCenterYOffset = -9;
 
     ctx.save();
     ctx.translate(b.x + dirShiftX, groundY + roadCenterYOffset);
     ctx.rotate(slopeAngle);
 
+    // Wet/neon asphalt chassis reflection shimmer on Tokyo, Dubai & rainy Forest roads
+    if (
+      sim.terrain.biomeId === 'tokyo' ||
+      sim.terrain.biomeId === 'dubai' ||
+      sim.terrain.biomeId === 'forest'
+    ) {
+      const reflAlpha = Math.max(0.04, fade * (sim.terrain.biomeId === 'tokyo' ? 0.55 : 0.34));
+      ctx.fillStyle =
+        sim.terrain.biomeId === 'tokyo'
+          ? `rgba(56, 189, 248, ${reflAlpha.toFixed(3)})`
+          : sim.terrain.biomeId === 'dubai'
+            ? `rgba(251, 191, 36, ${reflAlpha.toFixed(3)})`
+            : `rgba(186, 230, 253, ${(reflAlpha * 0.7).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(8, 2, sim.vehicleConfig.chassisWidth * 0.64 * widthScale, 7.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Wide outer soft 2.5D penumbra covering the extruded hillside road width
     ctx.fillStyle = `rgba(6, 10, 16, ${(fade * 0.46).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(0, 0, sim.vehicleConfig.chassisWidth * 0.78 * widthScale, 14.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, sim.vehicleConfig.chassisWidth * 0.8 * widthScale, 16.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Inner directional chassis umbra shadow seated across the track surface
     ctx.fillStyle = `rgba(6, 10, 16, ${(fade * 0.88).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(2, 1.5, sim.vehicleConfig.chassisWidth * 0.56 * widthScale, 8.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(2, 1.5, sim.vehicleConfig.chassisWidth * 0.58 * widthScale, 9.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -3030,13 +3694,13 @@ export class GameRenderer {
       const wn = sim.terrain.getSurfaceNormal(w.worldX);
       const wSlope = Math.atan2(wn.nx, -wn.ny);
 
-      // Far-side wheel contact shadow on the back tire rut of the 2.5D road
+      // Far-side wheel contact shadow on the back tire rut of the deeper 2.5D road
       ctx.save();
-      ctx.translate(w.worldX - 8, wgY - 9);
+      ctx.translate(w.worldX - 9, wgY - 13);
       ctx.rotate(wSlope);
       ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, w.radius * 0.78, 3.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, w.radius * 0.78, 3.8, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
@@ -5363,11 +6027,19 @@ export class GameRenderer {
       const isDesert = biome.id === 'desert' || biome.id === 'baghdad';
       for (let i = 0; i < this.weather.length; i += step) {
         const w = this.weather[i];
-        const speedMult = w.kind === 'streak' ? (isDesert ? 2.5 : 1.8) : isDesert ? 0.72 : 0.42;
-        w.x += (w.vx * speedMult - carVx * 0.00024 - (isDesert ? 0.03 : 0)) * clampedDt;
-        w.y +=
-          Math.sin(time * 1.4 + w.phase) * 0.02 * clampedDt +
-          (w.kind === 'leaf' && !isDesert ? 0.025 * clampedDt : 0);
+        const isVolcano = biome.id === 'volcano';
+        const isWarmDust = isDesert || biome.id === 'cairo' || biome.id === 'baghdad';
+        const speedMult = w.kind === 'streak' ? (isWarmDust ? 2.5 : 1.8) : isWarmDust ? 0.72 : 0.42;
+        w.x += (w.vx * speedMult - carVx * 0.00024 - (isWarmDust ? 0.03 : 0)) * clampedDt;
+        if (isVolcano) {
+          // Rising volcanic embers floating upward through hot air
+          w.y -= (0.11 + w.size * 0.015) * clampedDt;
+          w.x += Math.sin(time * 2.6 + w.phase) * 0.025 * clampedDt;
+        } else {
+          w.y +=
+            Math.sin(time * 1.4 + w.phase) * 0.02 * clampedDt +
+            (w.kind === 'leaf' && !isWarmDust ? 0.025 * clampedDt : 0);
+        }
         if (w.x < -0.08) w.x += 1.16;
         if (w.x > 1.08) w.x -= 1.16;
         if (w.y < -0.05) w.y += 1.1;
@@ -5376,15 +6048,22 @@ export class GameRenderer {
         const px = w.x * width;
         const py = w.y * height;
 
-        if (w.kind === 'streak') {
-          ctx.globalAlpha = w.alpha * (isDesert ? 0.85 : 1);
-          ctx.strokeStyle = isDesert ? '#FDE68A' : '#FFFFFF';
-          ctx.lineWidth = isDesert ? 1.5 : 1.2;
+        if (isVolcano) {
+          const flicker = 0.55 + 0.45 * Math.sin(time * 9 + w.phase);
+          ctx.globalAlpha = w.alpha * flicker;
+          ctx.fillStyle = i % 3 === 0 ? '#FEF08A' : i % 2 === 0 ? '#FB923C' : '#EF4444';
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(1.2, w.size * 0.72), 0, Math.PI * 2);
+          ctx.fill();
+        } else if (w.kind === 'streak') {
+          ctx.globalAlpha = w.alpha * (isWarmDust ? 0.85 : 1);
+          ctx.strokeStyle = isWarmDust ? '#FDE68A' : '#FFFFFF';
+          ctx.lineWidth = isWarmDust ? 1.5 : 1.2;
           ctx.beginPath();
           ctx.moveTo(px, py);
-          ctx.lineTo(px + w.size * (isDesert ? 1.3 : 1), py + 2);
+          ctx.lineTo(px + w.size * (isWarmDust ? 1.3 : 1), py + 2);
           ctx.stroke();
-        } else if (w.kind === 'leaf' && !isDesert) {
+        } else if (w.kind === 'leaf' && !isWarmDust) {
           ctx.globalAlpha = w.alpha * 0.72;
           ctx.fillStyle = '#A7F3D0';
           ctx.save();
@@ -5395,8 +6074,8 @@ export class GameRenderer {
           ctx.fill();
           ctx.restore();
         } else {
-          ctx.globalAlpha = w.alpha * (isDesert ? 0.68 : 0.52);
-          ctx.fillStyle = isDesert ? '#FCD34D' : '#FEF3C7';
+          ctx.globalAlpha = w.alpha * (isWarmDust ? 0.68 : 0.52);
+          ctx.fillStyle = isWarmDust ? '#FCD34D' : '#FEF3C7';
           ctx.beginPath();
           ctx.arc(px, py, w.size * 0.9, 0, Math.PI * 2);
           ctx.fill();
@@ -5485,13 +6164,17 @@ export class GameRenderer {
     const count = Math.ceil((width + 320) / spacing);
 
     const silBase =
-      biome.id === 'desert'
+      biome.id === 'desert' || biome.id === 'cairo'
         ? '#1C0E08'
-        : biome.id === 'forest'
-          ? '#081211'
-          : biome.id === 'snow'
-            ? '#0C1622'
-            : '#0C1410';
+        : biome.id === 'volcano'
+          ? '#14080B'
+          : biome.id === 'tokyo'
+            ? '#080C1C'
+            : biome.id === 'forest'
+              ? '#081211'
+              : biome.id === 'snow'
+                ? '#0C1622'
+                : '#0C1410';
 
     ctx.save();
     // Subtle dark feathered ground vignette along the bottom 28px to anchor the foreground plane

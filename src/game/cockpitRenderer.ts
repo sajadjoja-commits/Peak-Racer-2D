@@ -116,6 +116,33 @@ function getStageGrade(biome: BiomeConfig): StageGrade {
         headlightStrength: 0.22,
         reflectiveRoad: false,
       };
+    case 'cairo':
+      return {
+        fogHex: '#EAB676',
+        fogStrength: 0.78,
+        gradeTint: 'rgba(245, 158, 11, 0.09)',
+        vignetteAlpha: 0.3,
+        headlightStrength: 0.32,
+        reflectiveRoad: false,
+      };
+    case 'volcano':
+      return {
+        fogHex: '#9E3318',
+        fogStrength: 0.86,
+        gradeTint: 'rgba(249, 115, 22, 0.12)',
+        vignetteAlpha: 0.44,
+        headlightStrength: 0.82,
+        reflectiveRoad: false,
+      };
+    case 'tokyo':
+      return {
+        fogHex: '#3B235A',
+        fogStrength: 0.85,
+        gradeTint: 'rgba(244, 63, 94, 0.09)',
+        vignetteAlpha: 0.44,
+        headlightStrength: 0.86,
+        reflectiveRoad: true,
+      };
     default:
       return {
         fogHex: '#C7E2F4',
@@ -794,48 +821,60 @@ export class CockpitRenderer {
     ctx.fillRect(0, Math.max(0, horizonY - 4), width, height - Math.max(0, horizonY - 4));
 
     const roadBaseDark =
-      biome.id === 'dubai'
-        ? '#1C2536'
-        : biome.id === 'snow'
-          ? '#647C98'
-          : biome.id === 'baghdad' || biome.id === 'desert'
-            ? '#523624'
-            : biome.id === 'forest'
-              ? '#2B3636'
-              : '#3E3026';
+      biome.id === 'dubai' || biome.id === 'tokyo'
+        ? biome.id === 'tokyo'
+          ? '#14192C'
+          : '#1C2536'
+        : biome.id === 'volcano'
+          ? '#241D21'
+          : biome.id === 'snow'
+            ? '#647C98'
+            : biome.id === 'baghdad' || biome.id === 'desert' || biome.id === 'cairo'
+              ? '#523624'
+              : biome.id === 'forest'
+                ? '#2B3636'
+                : '#3E3026';
     const roadBaseLight =
-      biome.id === 'dubai'
-        ? '#263348'
-        : biome.id === 'snow'
-          ? '#7B95B2'
-          : biome.id === 'baghdad' || biome.id === 'desert'
-            ? '#64432C'
-            : biome.id === 'forest'
-              ? '#364343'
-              : '#4E3D30';
+      biome.id === 'dubai' || biome.id === 'tokyo'
+        ? biome.id === 'tokyo'
+          ? '#1E2742'
+          : '#263348'
+        : biome.id === 'volcano'
+          ? '#342A30'
+          : biome.id === 'snow'
+            ? '#7B95B2'
+            : biome.id === 'baghdad' || biome.id === 'desert' || biome.id === 'cairo'
+              ? '#64432C'
+              : biome.id === 'forest'
+                ? '#364343'
+                : '#4E3D30';
 
     const bankCrestColor =
       biome.id === 'snow'
         ? '#F1F8FF'
-        : biome.id === 'desert' || biome.id === 'baghdad'
+        : biome.id === 'desert' || biome.id === 'baghdad' || biome.id === 'cairo'
           ? '#E5B275'
           : biome.grassHighlight;
     const bankSlopeColor =
       biome.id === 'snow'
         ? '#9DB7D4'
-        : biome.id === 'desert' || biome.id === 'baghdad'
+        : biome.id === 'desert' || biome.id === 'baghdad' || biome.id === 'cairo'
           ? '#8A5634'
           : biome.dirtTop;
 
     const shoulderA = biome.id === 'snow' ? '#E2F1FF' : '#F8FAFC';
     const shoulderB =
-      biome.id === 'dubai'
-        ? '#0EA5E9'
-        : biome.id === 'baghdad' || biome.id === 'desert'
-          ? '#D97706'
-          : biome.id === 'snow'
-            ? '#EF4444'
-            : '#DC2626';
+      biome.id === 'tokyo'
+        ? '#F43F5E'
+        : biome.id === 'volcano'
+          ? '#F97316'
+          : biome.id === 'dubai'
+            ? '#0EA5E9'
+            : biome.id === 'baghdad' || biome.id === 'desert' || biome.id === 'cairo'
+              ? '#D97706'
+              : biome.id === 'snow'
+                ? '#EF4444'
+                : '#DC2626';
 
     let highestVisibleY = height + 40;
     let lastPostIndex = -999999;

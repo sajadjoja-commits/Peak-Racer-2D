@@ -1,9 +1,11 @@
 import React from 'react';
 import { BIOMES, GAME_MODES, getNextBiome, VEHICLES } from '../game/progression';
-import type { BiomeId, RunSummary } from '../game/types';
+import type { BiomeId, CameraViewMode, RunSummary } from '../game/types';
 import { StudioModalBackdrop } from './StudioModalBackdrop';
 
 interface PauseModalProps {
+  cameraMode: CameraViewMode;
+  onToggleCameraMode: () => void;
   onResume: () => void;
   onRestart: () => void;
   onOpenGarage: () => void;
@@ -12,6 +14,8 @@ interface PauseModalProps {
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
+  cameraMode,
+  onToggleCameraMode,
   onResume,
   onRestart,
   onOpenGarage,
@@ -25,51 +29,67 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       zIndexClass="z-30"
       accent="amber"
     >
-      <div className="carbon-panel racing-modal-enter modal-scroll relative max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-amber-400/28 p-4 sm:p-6">
+      <div className="carbon-panel racing-modal-enter modal-scroll relative max-h-[94dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-amber-400/35 p-3.5 sm:p-5">
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-amber-400 via-yellow-200 to-sky-400"
           aria-hidden="true"
         />
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300 sm:h-11 sm:w-11">
-            <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
+          <div className="anime-skew flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-400/45 bg-amber-500/18 text-amber-300 sm:h-10 sm:w-10">
+            <svg viewBox="0 0 24 24" className="anime-unskew h-4.5 w-4.5 fill-current sm:h-5 sm:w-5" aria-hidden="true">
               <rect x="6" y="4" width="4" height="16" rx="1" />
               <rect x="14" y="4" width="4" height="16" rx="1" />
             </svg>
           </div>
           <div>
-            <h2 className="font-display text-2xl font-black leading-none text-white sm:text-3xl">إيقاف مؤقت</h2>
+            <h2 className="font-display text-xl font-black leading-none text-white sm:text-2xl">إيقاف مؤقت</h2>
             <p className="mt-1 text-xs text-slate-400">
               استعد لمواصلة تسلق المرتفعات
             </p>
           </div>
         </div>
 
-        <div className="mt-4 flex flex-col gap-2 sm:mt-6 sm:gap-2.5">
+        <div className="mt-3.5 flex flex-col gap-2 sm:mt-5 sm:gap-2.5">
           <button
             type="button"
             data-testid="pause-resume-btn"
             onClick={onResume}
-            className="min-h-[44px] w-full rounded-xl bg-gradient-to-l from-amber-300 via-amber-500 to-orange-500 px-5 py-2 font-display text-lg font-black text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.38)] transition-all hover:brightness-105 active:scale-95 sm:min-h-[48px] sm:py-2.5 sm:text-xl"
+            className="btn-racing-primary min-h-[42px] w-full rounded-xl px-5 py-2 font-display text-lg font-black text-slate-950 transition-all active:scale-95 sm:min-h-[46px] sm:text-xl"
           >
             استمرار
           </button>
 
           <button
             type="button"
+            data-testid="pause-camera-toggle-btn"
+            onClick={onToggleCameraMode}
+            className={`carbon-subcard flex min-h-[38px] w-full items-center justify-between rounded-xl border px-4 py-1.5 text-xs font-extrabold transition-all active:scale-95 sm:min-h-[42px] sm:text-sm ${
+              cameraMode === 'cockpit'
+                ? 'border-amber-400/65 bg-amber-500/16 text-amber-200'
+                : 'border-sky-400/35 text-sky-100 hover:border-sky-400/70'
+            }`}
+          >
+            <span>زاوية الكاميرا:</span>
+            <span className="font-black">
+              {cameraMode === 'cockpit' ? 'داخل السيارة (قمرة القيادة)' : 'منظور جانبي'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             data-testid="pause-restart-btn"
             onClick={onRestart}
-            className="carbon-subcard min-h-[40px] w-full rounded-xl border border-white/15 px-5 py-2 text-sm font-extrabold text-white transition-all hover:border-amber-400/50 hover:bg-[#1A2636] active:scale-95 sm:min-h-[44px] sm:py-2.5"
+            className="carbon-subcard min-h-[38px] w-full rounded-xl border border-white/15 px-5 py-1.5 text-xs font-extrabold text-white transition-all hover:border-amber-400/50 hover:bg-[#1A2636] active:scale-95 sm:min-h-[42px] sm:text-sm"
           >
             إعادة المرحلة
           </button>
 
-          <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               data-testid="pause-garage-btn"
               onClick={onOpenGarage}
-              className="carbon-subcard min-h-[40px] rounded-xl border border-sky-400/25 px-4 py-2 text-sm font-extrabold text-sky-100 transition-all hover:border-sky-400/70 hover:bg-[#1A2636] active:scale-95 sm:min-h-[44px] sm:py-2.5"
+              className="carbon-subcard min-h-[38px] rounded-xl border border-sky-400/25 px-4 py-1.5 text-xs font-extrabold text-sky-100 transition-all hover:border-sky-400/70 hover:bg-[#1A2636] active:scale-95 sm:min-h-[42px] sm:text-sm"
             >
               الكراج
             </button>
@@ -78,7 +98,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               type="button"
               data-testid="pause-settings-btn"
               onClick={onOpenSettings}
-              className="carbon-subcard min-h-[40px] rounded-xl border border-white/15 px-4 py-2 text-sm font-extrabold text-slate-100 transition-all hover:border-amber-400/60 hover:bg-[#1A2636] active:scale-95 sm:min-h-[44px] sm:py-2.5"
+              className="carbon-subcard min-h-[38px] rounded-xl border border-white/15 px-4 py-1.5 text-xs font-extrabold text-slate-100 transition-all hover:border-amber-400/60 hover:bg-[#1A2636] active:scale-95 sm:min-h-[42px] sm:text-sm"
             >
               الإعدادات
             </button>
@@ -88,7 +108,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             type="button"
             data-testid="pause-mainmenu-btn"
             onClick={onMainMenu}
-            className="mt-0.5 min-h-[40px] w-full rounded-xl border border-white/10 bg-white/5 px-5 py-2 text-sm font-bold text-slate-300 transition-all hover:bg-white/10 hover:text-white active:scale-95 sm:mt-1 sm:min-h-[42px]"
+            className="min-h-[36px] w-full rounded-xl border border-white/10 bg-white/5 px-5 py-1.5 text-xs font-bold text-slate-300 transition-all hover:bg-white/10 hover:text-white active:scale-95 sm:min-h-[40px] sm:text-sm"
           >
             الرئيسية
           </button>

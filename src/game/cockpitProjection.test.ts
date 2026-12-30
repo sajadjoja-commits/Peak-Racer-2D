@@ -96,3 +96,75 @@ test('cockpit suspension impulse responds to compression and clamps cleanly on h
   assert.ok(heavyLanding.targetBounceY > 10 && heavyLanding.targetBounceY <= 20);
   assert.ok(Math.abs(heavyLanding.targetRollRad) > 0 && Math.abs(heavyLanding.targetRollRad) <= 0.045);
 });
+
+test('CockpitRenderer renders cleanly without throwing across all 10 biomes and 5 vehicles at 640x360', async () => {
+  const { CockpitRenderer } = await import('./cockpitRenderer');
+  const { GameSimulation } = await import('./physics');
+  const { BIOME_ORDER, VEHICLE_ORDER, createDefaultUpgrades } = await import('./progression');
+
+  const noop = () => {};
+  const gradStub = { addColorStop: noop };
+  const mockCtx = {
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    lineWidth: 1,
+    globalAlpha: 1,
+    font: '12px sans-serif',
+    textAlign: 'center',
+    textBaseline: 'middle',
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    shadowColor: 'transparent',
+    shadowBlur: 0,
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    globalCompositeOperation: 'source-over',
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    scale: noop,
+    transform: noop,
+    setTransform: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    quadraticCurveTo: noop,
+    bezierCurveTo: noop,
+    arc: noop,
+    ellipse: noop,
+    rect: noop,
+    roundRect: noop,
+    fill: noop,
+    stroke: noop,
+    fillRect: noop,
+    strokeRect: noop,
+    clearRect: noop,
+    fillText: noop,
+    strokeText: noop,
+    clip: noop,
+    setLineDash: noop,
+    createPattern: () => null,
+    createLinearGradient: () => gradStub,
+    createRadialGradient: () => gradStub,
+  } as unknown as CanvasRenderingContext2D;
+
+  const cockpit = new CockpitRenderer();
+  for (const biomeId of BIOME_ORDER) {
+    const vehicleId = VEHICLE_ORDER[BIOME_ORDER.indexOf(biomeId) % VEHICLE_ORDER.length];
+    const sim = new GameSimulation(biomeId, vehicleId, createDefaultUpgrades(), 'nitro', {
+      nitro: 1,
+      magnet: 1,
+      glider: 1,
+    });
+    sim.step(1 / 60, { gas: true, brake: false, nitro: false });
+    assert.doesNotThrow(() => {
+      cockpit.render(mockCtx, sim, 640, 360, 1 / 60, {
+        graphicsQuality: 'high',
+        screenShake: true,
+      });
+    }, `cockpit render threw for biome=${biomeId}, vehicle=${vehicleId}`);
+  }
+});
+

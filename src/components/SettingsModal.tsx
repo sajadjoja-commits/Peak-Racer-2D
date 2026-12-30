@@ -1,12 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  getNativeUnityAdsStatus,
+  UNITY_ADS_CONFIG,
+  type UnityAdsStatusSnapshot,
+} from '../game/ads';
 import type { CameraViewMode, ControlSize, GameSettings, GraphicsQuality } from '../game/types';
 import { StudioModalBackdrop } from './StudioModalBackdrop';
 
 interface SettingsModalProps {
   settings: GameSettings;
   muted: boolean;
+  adBusy?: boolean;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onToggleMute: () => void;
+  onTestRewardedAd?: () => void;
   onResetProgress: () => void;
   onClose: () => void;
 }
@@ -30,16 +37,30 @@ const CAMERA_OPTIONS: Array<{ id: CameraViewMode; label: string }> = [
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   muted,
+  adBusy = false,
   onUpdateSettings,
   onToggleMute,
+  onTestRewardedAd,
   onResetProgress,
   onClose,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [adStatus, setAdStatus] = useState<UnityAdsStatusSnapshot | null>(null);
   const confirmBoxRef = useRef<HTMLDivElement | null>(null);
   const volumePct = Math.round(settings.sfxVolume * 100);
   const activeQualityMeta =
     QUALITY_OPTIONS.find((q) => q.id === settings.graphicsQuality) ?? QUALITY_OPTIONS[0];
+
+  useEffect(() => {
+    if (!UNITY_ADS_CONFIG.testMode) return;
+    let active = true;
+    void getNativeUnityAdsStatus().then((snap) => {
+      if (active) setAdStatus(snap);
+    });
+    return () => {
+      active = false;
+    };
+  }, [adBusy]);
 
   useEffect(() => {
     if (confirmReset && confirmBoxRef.current) {
@@ -321,6 +342,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               })}
             </div>
           </section>
+
+          {/* Unity Ads Live Diagnostic Card (Visible in Test Mode only) */}
+          {UNITY_ADS_CONFIG.testMode && adStatus && (
+            <section className="carbon-subcard rounded-2xl border border-amber-400/30 p-3.5 sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        adStatus.initialized ? 'bg-emerald-400' : 'bg-amber-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <h3 className="font-display text-sm font-extrabold text-amber-200 sm:text-base">
+                      حالة الإعلانات (وضع الاختبار)
+                    </h3>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-bold text-slate-300">
+                    <span>
+                      البيئة: {adStatus.isNative ? 'أندرويد أصلي' : 'ويب (معاينة)'}
+                    </span>
+                    <span>
+                      الحالة: {adStatus.initialized ? 'مفعّل ✓' : 'غير مهيّأ بعد'}
+                    </span>
+                    <span className="font-mono-num text-amber-300" dir="ltr">
+                      ID: {adStatus.gameId}
+                      {adStatus.version ? ` · SDK ${adStatus.version}` : ''}
+                    </span>
+                  </div>
+                  {adStatus.lastError && (
+                    <div
+                      dir="ltr"
+                      className="mt-1.5 rounded-lg border border-red-400/35 bg-red-950/40 px-2.5 py-1 font-mono-num text-[10px] font-bold text-red-200"
+                    >
+                      {adStatus.lastError}
+                    </div>
+                  )}
+                </div>
+
+                {onTestRewardedAd && (
+                  <button
+                    type="button"
+                    data-testid="settings-test-ad-btn"
+                    disabled={adBusy}
+                    onClick={onTestRewardedAd}
+                    className="min-h-[34px] shrink-0 rounded-xl border border-amber-400/55 bg-amber-500/18 px-3.5 py-1.5 text-xs font-black text-amber-200 transition-all hover:bg-amber-500/28 active:scale-95 disabled:opacity-50"
+                  >
+                    {adBusy ? 'جاري التحميل...' : 'اختبار إعلان الآن'}
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* Danger Zone: Reset Progress with Inline Arabic Confirmation */}
           <section className="rounded-2xl border border-red-500/25 bg-red-950/20 p-3.5 sm:col-span-2">

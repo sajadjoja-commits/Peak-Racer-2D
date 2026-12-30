@@ -108,6 +108,45 @@ export function formatAdDiagnosticToast(error?: string): string {
   return `${base} [${shortDetail}]`;
 }
 
+export interface UnityAdsStatusSnapshot {
+  isNative: boolean;
+  initialized: boolean;
+  version: string | null;
+  gameId: string;
+  rewardedPlacement: string;
+  interstitialPlacement: string;
+  testMode: boolean;
+  lastError: string | null;
+}
+
+export async function getNativeUnityAdsStatus(): Promise<UnityAdsStatusSnapshot> {
+  const base: UnityAdsStatusSnapshot = {
+    isNative: isNativeAndroidRuntime(),
+    initialized: initializedNative,
+    version: null,
+    gameId: UNITY_ADS_CONFIG.androidGameId,
+    rewardedPlacement: UNITY_ADS_CONFIG.placements.rewarded,
+    interstitialPlacement: UNITY_ADS_CONFIG.placements.interstitial,
+    testMode: UNITY_ADS_CONFIG.testMode,
+    lastError: lastAdError,
+  };
+  const plugin = getNativeUnityAdsPlugin();
+  if (!plugin?.getStatus) return base;
+  try {
+    const res = await plugin.getStatus();
+    return {
+      ...base,
+      initialized: Boolean(res?.initialized ?? initializedNative),
+      version: res?.version ?? null,
+    };
+  } catch (err) {
+    return {
+      ...base,
+      lastError: formatError(err),
+    };
+  }
+}
+
 /** Pure helper: returns true strictly on every Nth finished run or crash (default: 3), unless remove_ads is owned. */
 export function shouldTriggerInterstitial(
   completedRunsCount: number,

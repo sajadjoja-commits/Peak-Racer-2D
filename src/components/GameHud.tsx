@@ -302,14 +302,25 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
             )}
           </div>
 
-          {/* Top-Right Compact Translucent Utility Buttons */}
+          {/* Top-Right Compact Translucent Utility Buttons (Instant multi-touch response on Android APK) */}
           <div className="pointer-events-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
             {/* Camera View Toggle */}
             <button
               type="button"
               tabIndex={-1}
               data-testid="camera-toggle-btn"
+              onPointerDown={(e) => {
+                if (e.pointerType !== 'mouse') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.dataset.touchHandledAt = String(Date.now());
+                  e.currentTarget.blur();
+                  onToggleCameraMode();
+                }
+              }}
               onClick={(e) => {
+                const handledAt = Number(e.currentTarget.dataset.touchHandledAt || '0');
+                if (Date.now() - handledAt < 450) return;
                 e.currentTarget.blur();
                 onToggleCameraMode();
               }}
@@ -359,7 +370,18 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
             <button
               type="button"
               tabIndex={-1}
+              onPointerDown={(e) => {
+                if (e.pointerType !== 'mouse') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.dataset.touchHandledAt = String(Date.now());
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }
+              }}
               onClick={(e) => {
+                const handledAt = Number(e.currentTarget.dataset.touchHandledAt || '0');
+                if (Date.now() - handledAt < 450) return;
                 e.currentTarget.blur();
                 onToggleMute();
               }}
@@ -383,7 +405,18 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
             <button
               type="button"
               tabIndex={-1}
+              onPointerDown={(e) => {
+                if (e.pointerType !== 'mouse') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.dataset.touchHandledAt = String(Date.now());
+                  e.currentTarget.blur();
+                  onRestart();
+                }
+              }}
               onClick={(e) => {
+                const handledAt = Number(e.currentTarget.dataset.touchHandledAt || '0');
+                if (Date.now() - handledAt < 450) return;
                 e.currentTarget.blur();
                 onRestart();
               }}
@@ -400,7 +433,18 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
             <button
               type="button"
               tabIndex={-1}
+              onPointerDown={(e) => {
+                if (e.pointerType !== 'mouse') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.dataset.touchHandledAt = String(Date.now());
+                  e.currentTarget.blur();
+                  onPause();
+                }
+              }}
               onClick={(e) => {
+                const handledAt = Number(e.currentTarget.dataset.touchHandledAt || '0');
+                if (Date.now() - handledAt < 450) return;
                 e.currentTarget.blur();
                 onPause();
               }}

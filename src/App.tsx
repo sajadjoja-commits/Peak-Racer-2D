@@ -40,6 +40,7 @@ import {
   purchaseUpgradeWithGems,
   resetSaveData,
   spendGemsForRevive,
+  unlockBiomeWithGems,
   unlockOrEquipGadget,
   unlockOrSelectVehicle,
   unlockVehicleWithGems,
@@ -643,12 +644,33 @@ export default function App() {
   const handleToggleCameraMode = useCallback(() => {
     soundRef.current?.unlock();
     soundRef.current?.playUiClick();
-    setCameraMode((prev) => {
-      const next: CameraViewMode = prev === 'side' ? 'cockpit' : 'side';
-      cameraModeRef.current = next;
-      return next;
-    });
-  }, []);
+    const next: CameraViewMode = cameraModeRef.current === 'side' ? 'cockpit' : 'side';
+    cameraModeRef.current = next;
+    setCameraMode(next);
+    updateSave((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        defaultCamera: next,
+      },
+    }));
+  }, [updateSave]);
+
+  const handleTestRewardedAd = useCallback(async () => {
+    if (adBusy) return;
+    soundRef.current?.unlock();
+    setAdBusy(true);
+    try {
+      const res = await showRewardedAd('اختبار إعلان Unity Ads');
+      if (res.shown) {
+        showShopToast('نجح عرض الإعلان التجريبي بنجاح ✓');
+      } else {
+        showShopToast(formatAdDiagnosticToast(res.error));
+      }
+    } finally {
+      setAdBusy(false);
+    }
+  }, [adBusy, showShopToast]);
 
   const handleSelectMode = useCallback(
     (mode: GameMode) => {
@@ -675,6 +697,21 @@ export default function App() {
       });
     },
     [buildSimulation, updateSave]
+  );
+
+  const handleUnlockBiomeWithGems = useCallback(
+    (biomeId: BiomeId) => {
+      soundRef.current?.unlock();
+      const next = unlockBiomeWithGems(saveRef.current, biomeId);
+      if (!next) return;
+      soundRef.current?.playGem();
+      saveRef.current = next;
+      persistSaveData(next);
+      setSave(next);
+      buildSimulation(next);
+      showShopToast(`تم فتح خريطة ${BIOMES[biomeId].name} بنجاح!`);
+    },
+    [buildSimulation, showShopToast]
   );
 
   const handleNextStage = useCallback(
@@ -1368,10 +1405,24 @@ export default function App() {
           const effectiveCam: CameraViewMode =
             currentPhase === 'title' ? 'side' : cameraModeRef.current;
           const activeSettings = saveRef.current.settings;
-          renderer.render(ctx, sim, viewW, viewH, isStaticModal ? 0 : dt, effectiveCam, {
-            graphicsQuality: activeSettings.graphicsQuality,
-            screenShake: activeSettings.screenShake,
-          });
+          try {
+            renderer.render(ctx, sim, viewW, viewH, isStaticModal ? 0 : dt, effectiveCam, {
+              graphicsQuality: activeSettings.graphicsQuality,
+              screenShake: activeSettings.screenShake,
+            });
+          } catch (renderErr) {
+            console.error('[Renderer] Frame render error:', renderErr);
+            if (effectiveCam === 'cockpit') {
+              try {
+                renderer.render(ctx, sim, viewW, viewH, 0, 'side', {
+                  graphicsQuality: activeSettings.graphicsQuality,
+                  screenShake: false,
+                });
+              } catch {
+                // Keep rAF alive even on transient WebView context error
+              }
+            }
+          }
           if (isStaticModal) needsStaticRender = false;
         }
       }
@@ -1463,6 +1514,8 @@ export default function App() {
       {/* Pause Modal */}
       {phase === 'paused' && !anyModalOpen && (
         <PauseModal
+          cameraMode={cameraMode}
+          onToggleCameraMode={handleToggleCameraMode}
           onResume={handlePause}
           onRestart={() => startRun()}
           onOpenGarage={() => setGarageOpen(true)}
@@ -1499,6 +1552,7 @@ export default function App() {
         <StageSelectModal
           save={save}
           onSelectBiome={handleSelectBiome}
+          onUnlockBiomeWithGems={handleUnlockBiomeWithGems}
           onStartSelected={() => enterRaceWithLoading()}
           onClose={() => setStagesOpen(false)}
         />
@@ -1561,8 +1615,12 @@ export default function App() {
         <SettingsModal
           settings={save.settings}
           muted={save.muted}
+          adBusy={adBusy}
           onUpdateSettings={handleUpdateSettings}
           onToggleMute={handleToggleMute}
+          onTestRewardedAd={() => {
+            void handleTestRewardedAd();
+          }}
           onResetProgress={handleResetProgress}
           onClose={() => setSettingsOpen(false)}
         />

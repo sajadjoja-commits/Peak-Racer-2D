@@ -83,7 +83,7 @@ const WorldPreviewArt: React.FC<{ biomeId: BiomeId; locked: boolean }> = ({ biom
   return (
     <svg
       viewBox="0 0 320 112"
-      className={`h-28 w-full object-cover ${locked ? 'opacity-45 saturate-50' : ''}`}
+      className={`h-20 w-full object-cover sm:h-24 lg:h-28 ${locked ? 'opacity-45 saturate-50' : ''}`}
       preserveAspectRatio="xMidYMid slice"
       aria-hidden="true"
     >
@@ -296,13 +296,13 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
           aria-hidden="true"
         />
         {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/80 px-4 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/85 px-3.5 py-2 sm:gap-3 sm:px-5 sm:py-3">
           <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="font-display text-xl font-black text-white sm:text-2xl lg:text-3xl">
-                المراحل والمدن
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="anime-skew rounded-lg border border-amber-400/55 bg-amber-500/18 px-2.5 py-0.5 font-display text-base font-black text-white sm:text-xl lg:text-2xl">
+                <span className="anime-unskew block">المراحل والمدن</span>
               </h2>
-              <span className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-xs font-black text-amber-300">
+              <span className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-xs font-black text-amber-300 sm:px-2.5 sm:py-1">
                 <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
                   <path d="M12 2.5l2.9 5.9 6.5.95-4.7 4.58 1.1 6.47L12 17.35l-5.8 3.05 1.1-6.47-4.7-4.58 6.5-.95L12 2.5z" />
                 </svg>
@@ -311,7 +311,7 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
                 </span>
               </span>
             </div>
-            <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">
+            <p className="mt-0.5 text-xs text-slate-400 [@media(max-height:460px)]:hidden">
               اعبر خط النهاية لجمع النجوم الثلاث وفتح العالم التالي وكسب العملات والجواهر
             </p>
           </div>
@@ -320,17 +320,17 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق المراحل"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95 sm:h-9 sm:w-9"
           >
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 sm:h-5 sm:w-5" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
         </div>
 
         {/* 7 Stage Cards Grid */}
-        <div className="modal-scroll flex-1 overflow-y-auto p-5">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="modal-scroll flex-1 overflow-y-auto p-3.5 sm:p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
             {BIOME_ORDER.map((id, idx) => {
               const b = BIOMES[id];
               const unlocked = save.unlockedBiomes.includes(id);
@@ -480,7 +480,7 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
         </div>
 
         {/* Footer CTA */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-[#090F17] px-5 py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#090F17] px-3.5 py-2 sm:px-5 sm:py-3">
           <div className="text-xs font-semibold text-slate-300 sm:text-sm">
             المرحلة المختارة:{' '}
             <span className="font-extrabold text-amber-300">{BIOMES[save.selectedBiome].name}</span>
@@ -489,7 +489,7 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
             type="button"
             data-testid="start-selected-stage-btn"
             onClick={onStartSelected}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-300 via-amber-500 to-orange-500 px-7 py-2.5 font-display text-lg font-black text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.38)] transition-all hover:brightness-105 active:scale-95"
+            className="btn-racing-primary inline-flex min-h-[36px] items-center justify-center gap-2 rounded-xl px-5 py-1.5 font-display text-sm font-black text-slate-950 transition-all active:scale-95 sm:min-h-[42px] sm:px-7 sm:text-base"
           >
             ابدأ السباق الآن
           </button>

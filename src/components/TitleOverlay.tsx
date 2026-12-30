@@ -67,17 +67,17 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
         className="landscape-compact-title modal-scroll safe-screen-pad pointer-events-none fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto p-2.5 sm:p-4 lg:p-6"
       >
         {/* Top Bar: Sleek Translucent Player Telemetry (right in RTL) & Compact Utility Icons (left in RTL) */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5 [@media(max-height:520px)]:flex-nowrap">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 [@media(max-height:520px)]:flex-nowrap">
+        <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-1.5 [@media(max-height:520px)]:flex-nowrap">
+          <div className="pointer-events-auto flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5 [@media(max-height:520px)]:flex-nowrap">
             {/* Player Level Pill */}
             <button
               type="button"
               data-testid="open-profile-btn"
               onClick={() => onOpenRewards('achievements')}
               title="الملف الشخصي والإنجازات"
-              className="hud-glass group flex h-8 items-center gap-1.5 rounded-xl border border-sky-400/35 px-2 text-right transition-all hover:border-sky-300/75 active:scale-95 sm:h-9 sm:px-2.5 lg:h-10"
+              className="hud-glass group flex h-8 shrink-0 items-center gap-1 rounded-xl border border-sky-400/45 px-1.5 text-right transition-all hover:border-sky-300/75 active:scale-95 sm:h-9 sm:gap-1.5 sm:px-2.5 lg:h-10"
             >
-              <div className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-sky-400 to-blue-600 font-mono-num text-[11px] font-black text-slate-950 sm:h-6 sm:w-6 sm:text-xs">
+              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-sky-400 to-blue-600 font-mono-num text-[10px] font-black text-slate-950 sm:h-6 sm:w-6 sm:text-xs">
                 {playerLevel.level}
               </div>
               <div className="hidden flex-col lg:flex">
@@ -92,20 +92,20 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                   />
                 </div>
               </div>
-              <span className="text-[11px] font-extrabold text-sky-200 lg:hidden">
+              <span className="text-[10px] font-extrabold text-sky-200 lg:hidden">
                 م.{playerLevel.level}
               </span>
             </button>
 
             {/* Coins & Gems Unified Compact Pill */}
-            <div className="hud-glass flex h-8 items-center gap-2 rounded-xl border border-white/16 px-2.5 sm:h-9 sm:gap-2.5 lg:h-10 lg:px-3">
+            <div className="hud-glass flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-white/18 px-2 sm:h-9 sm:gap-2.5 sm:px-2.5 lg:h-10 lg:px-3">
               <div className="flex items-center gap-1">
                 <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
                   <circle cx="12" cy="12" r="10" fill="#B45309" stroke="#18181B" strokeWidth="1.4" />
                   <circle cx="12" cy="12" r="7.5" fill="#FACC15" />
                 </svg>
                 <span
-                  className="font-mono-num text-xs font-extrabold text-amber-300 sm:text-sm"
+                  className="font-mono-num text-[11px] font-extrabold text-amber-300 sm:text-sm"
                   data-testid="title-coins"
                 >
                   {save.coins.toLocaleString()}
@@ -120,7 +120,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                   <polygon points="12,2 17,9.5 12,22 7,9.5" fill="#67E8F9" opacity="0.88" />
                 </svg>
                 <span
-                  className="font-mono-num text-xs font-extrabold text-cyan-300 sm:text-sm"
+                  className="font-mono-num text-[11px] font-extrabold text-cyan-300 sm:text-sm"
                   data-testid="title-gems"
                 >
                   {save.gems.toLocaleString()}
@@ -145,7 +145,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
               disabled={adBusy || freeGemCooldownMs > 0}
               onClick={onWatchFreeGemAd}
               title="شاهد إعلاناً للحصول على جوهرة مجانية"
-              className={`hud-glass flex h-8 items-center gap-1 rounded-xl border px-2 text-[10px] font-black transition-all active:scale-95 sm:h-9 sm:px-2.5 sm:text-[11px] lg:h-10 ${
+              className={`hud-glass flex h-8 shrink-0 items-center gap-1 rounded-xl border px-1.5 text-[10px] font-black transition-all active:scale-95 sm:h-9 sm:px-2.5 sm:text-[11px] lg:h-10 ${
                 freeGemCooldownMs > 0
                   ? 'cursor-not-allowed border-white/12 text-slate-400 opacity-80'
                   : 'border-emerald-400/65 text-emerald-300 hover:border-emerald-300 hover:text-white'
@@ -165,7 +165,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                     {formatCooldownSeconds(freeGemCooldownMs)}
                   </span>
                 ) : (
-                  'جوهرة مجانية'
+                  <>
+                    <span className="hidden md:inline">جوهرة مجانية</span>
+                    <span className="md:hidden">+1 جوهرة</span>
+                  </>
                 )}
               </span>
             </button>
@@ -279,7 +282,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
               <div className="relative flex items-center gap-2.5 lg:gap-3.5">
                 <div className="cover-card-frame relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border-2 border-amber-300/85 bg-[#0A111B] sm:h-12 sm:w-12 lg:h-16 lg:w-16 lg:rounded-2xl">
                   <img
-                    src="./assets/aistudio/1798387405579_1d49508f.jpg"
+                    src="./assets/cover-art.jpg"
                     alt="غلاف لعبة قمة السرعة"
                     className="h-full w-full scale-115 object-cover object-center"
                   />
@@ -297,16 +300,16 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                     قمة السرعة
                   </h1>
                   <div className="mt-0.5 flex items-center gap-1.5">
-                    <span className="h-[2px] w-6 rounded-full bg-gradient-to-l from-amber-400 to-sky-400 sm:w-8" aria-hidden="true" />
-                    <span className="font-mono-num text-[9px] font-extrabold tracking-[0.26em] text-sky-100 hud-text-shadow sm:text-[11px]">
-                      PEAK RACER
+                    <span className="h-[2.5px] w-6 rounded-full bg-gradient-to-l from-amber-400 to-sky-400 sm:w-8" aria-hidden="true" />
+                    <span className="anime-skew inline-flex rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-black text-sky-200 ring-1 ring-sky-300/40 sm:text-[10px]">
+                      <span className="anime-unskew">تحدّي القمم الجبلية</span>
                     </span>
                   </div>
                 </div>
               </div>
 
               {/* Compact Stage & Vehicle Chip */}
-              <div className="hud-glass mt-1.5 flex items-center gap-1.5 rounded-full border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-slate-100 sm:mt-2 sm:text-[11px] lg:text-xs">
+              <div className="hud-glass mt-1.5 flex items-center gap-1.5 rounded-full border border-white/18 px-2.5 py-0.5 text-[10px] font-bold text-slate-100 sm:mt-2 sm:text-[11px] lg:text-xs">
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: activeBiome.accentHex }}
@@ -327,7 +330,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
             <div className="pointer-events-auto flex w-full flex-col gap-1.5 lg:gap-2.5">
               {/* Modes Segmented Switcher */}
               <div
-                className="hud-glass grid grid-cols-3 gap-1 rounded-xl border border-white/15 p-1"
+                className="hud-glass grid grid-cols-3 gap-1 rounded-xl border border-white/18 p-1"
                 role="radiogroup"
                 aria-label="أوضاع اللعب"
               >
@@ -365,7 +368,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                 data-start="true"
                 data-testid="play-btn"
                 onClick={onPlay}
-                className="btn-racing-primary group relative flex min-h-[44px] w-full items-center justify-between gap-2.5 overflow-hidden rounded-xl border border-amber-200/80 px-3.5 py-2 text-slate-950 transition-all duration-150 active:scale-95 sm:min-h-[48px] lg:min-h-[58px] lg:rounded-2xl lg:px-5"
+                className="btn-racing-primary group relative flex min-h-[44px] w-full items-center justify-between gap-2.5 overflow-hidden rounded-xl border-2 border-amber-200/90 px-3.5 py-2 text-slate-950 transition-all duration-150 active:scale-95 sm:min-h-[48px] lg:min-h-[58px] lg:rounded-2xl lg:px-5"
               >
                 <div
                   className="logo-sheen-sweep pointer-events-none absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-transparent via-white/50 to-transparent"
@@ -404,7 +407,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                   type="button"
                   data-testid="open-stages-btn"
                   onClick={onOpenStages}
-                  className="hud-glass group relative flex min-h-[42px] items-center justify-start gap-2 overflow-hidden rounded-xl border border-amber-400/35 px-2.5 py-1.5 text-white transition-all hover:border-amber-400/80 active:scale-95 sm:min-h-[46px] lg:min-h-[54px] lg:px-3.5"
+                  className="hud-glass group relative flex min-h-[42px] items-center justify-start gap-2 overflow-hidden rounded-xl border border-amber-400/45 px-2.5 py-1.5 text-white transition-all hover:border-amber-400/85 active:scale-95 sm:min-h-[46px] lg:min-h-[54px] lg:px-3.5"
                 >
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/18 text-amber-400 ring-1 ring-amber-400/35 lg:h-8 lg:w-8">
                     <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
@@ -425,7 +428,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                   type="button"
                   data-testid="open-garage-btn"
                   onClick={onOpenGarage}
-                  className="hud-glass group relative flex min-h-[42px] items-center justify-start gap-2 overflow-hidden rounded-xl border border-sky-400/35 px-2.5 py-1.5 text-white transition-all hover:border-sky-400/80 active:scale-95 sm:min-h-[46px] lg:min-h-[54px] lg:px-3.5"
+                  className="hud-glass group relative flex min-h-[42px] items-center justify-start gap-2 overflow-hidden rounded-xl border border-sky-400/45 px-2.5 py-1.5 text-white transition-all hover:border-sky-400/85 active:scale-95 sm:min-h-[46px] lg:min-h-[54px] lg:px-3.5"
                 >
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/18 text-sky-400 ring-1 ring-sky-400/35 lg:h-8 lg:w-8">
                     <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
@@ -451,9 +454,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
             className="cover-float pointer-events-none hidden shrink-0 self-start sm:block"
           >
             <div className="cover-card-frame relative w-[138px] overflow-hidden rounded-2xl bg-[#09101B]/90 p-1 md:w-[168px] lg:w-[216px] lg:p-1.5">
-              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-amber-300/30">
+              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-amber-300/35">
                 <img
-                  src="./assets/aistudio/1798387405579_1d49508f.jpg"
+                  src="./assets/cover-art.jpg"
                   alt="الغلاف الرسمي للعبة قمة السرعة"
                   className="h-full w-full scale-115 object-cover object-center"
                 />
@@ -465,8 +468,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                   className="logo-sheen-sweep pointer-events-none absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-transparent via-amber-100/35 to-transparent"
                   aria-hidden="true"
                 />
-                <div className="absolute right-1.5 top-1.5 rounded-md border border-amber-300/50 bg-slate-950/80 px-1.5 py-0.5 text-[8px] font-black text-amber-300 shadow md:text-[10px]">
-                  الغلاف الرسمي
+                <div className="anime-skew absolute right-1.5 top-1.5 rounded-md border border-amber-300/60 bg-slate-950/85 px-1.5 py-0.5 text-[8px] font-black text-amber-300 shadow md:text-[10px]">
+                  <span className="anime-unskew block">الغلاف الرسمي</span>
                 </div>
                 <div className="absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1">
                   <div className="text-right">
@@ -474,11 +477,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                       قمة السرعة
                     </div>
                     <div className="mt-0.5 text-[8px] font-bold text-amber-200/90 md:text-[9px]">
-                      {BIOME_ORDER.length} عوالم · 2.5D
+                      {BIOME_ORDER.length} عوالم · سباق
                     </div>
                   </div>
-                  <span className="font-mono-num rounded bg-amber-400/20 px-1 py-0.5 text-[8px] font-black text-amber-300 md:text-[10px]">
-                    PRO
+                  <span className="rounded bg-amber-400/25 px-1.5 py-0.5 text-[8px] font-black text-amber-300 md:text-[9px]">
+                    احترافي
                   </span>
                 </div>
               </div>

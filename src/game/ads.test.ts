@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   formatCooldownSeconds,
   getFreeGemCooldownRemainingMs,
+  getLastAdError,
   shouldTriggerInterstitial,
   UNITY_ADS_CONFIG,
 } from './ads';
@@ -13,6 +14,7 @@ test('Unity Ads config uses exact Android Game ID, placements, and Test Mode', (
   assert.equal(UNITY_ADS_CONFIG.placements.interstitial, 'BP_Interstitial_Android');
   assert.equal(UNITY_ADS_CONFIG.testMode, true);
   assert.equal(UNITY_ADS_CONFIG.interstitialEveryRuns, 3);
+  assert.equal(getLastAdError(), null);
 });
 
 test('interstitial trigger fires strictly on every 3rd finished run or crash and skips when remove_ads is owned', () => {

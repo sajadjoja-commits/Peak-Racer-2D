@@ -243,7 +243,8 @@ export class SoundEngine {
     active: boolean,
     vehicleType: VehicleId,
     speedKmh = 0,
-    airborne = false
+    airborne = false,
+    slowMoIntensity = 0
   ): void {
     if (!this.initialized || !this.ctx || !this.engineRunning) return;
     if (
@@ -267,8 +268,10 @@ export class SoundEngine {
       return;
     }
 
+    const sm = Math.max(0, Math.min(1, slowMoIntensity));
+
     // Crisp turbo blow-off valve chirp when lifting off high-RPM throttle
-    if (this.lastRpm > 0.65 && this.lastThrottle > 0.5 && throttle < 0.24) {
+    if (sm < 0.25 && this.lastRpm > 0.65 && this.lastThrottle > 0.5 && throttle < 0.24) {
       this.playTurboBov();
     }
     this.lastThrottle = throttle;
@@ -276,7 +279,7 @@ export class SoundEngine {
 
     // Simulated 4-speed gearbox pitch progression + exhaust pop on upshift
     const gear = speedKmh > 86 ? 4 : speedKmh > 56 ? 3 : speedKmh > 28 ? 2 : 1;
-    if (gear > this.lastGear && throttle > 0.35) {
+    if (sm < 0.25 && gear > this.lastGear && throttle > 0.35) {
       this.playExhaustShiftPop();
     }
     this.lastGear = gear;
@@ -302,21 +305,27 @@ export class SoundEngine {
             : vehicleType === 'rally'
               ? 148
               : 112;
-    const freq = (basePitch + Math.max(0, Math.min(1, rpm)) * pitchSpan) * gearRatio;
+    const slowPitchScale = 1 - sm * 0.36;
+    const freq = (basePitch + Math.max(0, Math.min(1, rpm)) * pitchSpan) * gearRatio * slowPitchScale;
 
     this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.045);
     this.engineOsc2.frequency.setTargetAtTime(freq * 0.5, now, 0.045);
     this.engineSubOsc.frequency.setTargetAtTime(freq * 0.75, now, 0.045);
 
-    const cutoff = 165 + rpm * 560 + Math.abs(throttle) * 280 + (nitroActive ? 340 : 0);
+    const cutoff =
+      (165 + rpm * 560 + Math.abs(throttle) * 280 + (nitroActive ? 340 : 0)) * (1 - sm * 0.42);
     this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
 
-    const targetGain = 0.06 + Math.abs(throttle) * 0.08 + rpm * 0.048;
+    const targetGain = (0.06 + Math.abs(throttle) * 0.08 + rpm * 0.048) * (1 - sm * 0.26);
     this.engineGain.gain.setTargetAtTime(targetGain, now, 0.05);
 
     if (this.turboOsc && this.turboGain) {
       const turboLoad = Math.max(0, (rpm - 0.52) * 1.9) * Math.max(0, throttle);
-      this.turboOsc.frequency.setTargetAtTime(980 + rpm * 1650 + (nitroActive ? 520 : 0), now, 0.06);
+      this.turboOsc.frequency.setTargetAtTime(
+        (980 + rpm * 1650 + (nitroActive ? 520 : 0)) * slowPitchScale,
+        now,
+        0.06
+      );
       const turboBoost =
         vehicleType === 'peak_rocket'
           ? 0.042
@@ -324,28 +333,71 @@ export class SoundEngine {
             ? 0.032
             : 0.018;
       this.turboGain.gain.setTargetAtTime(
-        turboBoost * turboLoad + (nitroActive ? 0.028 : 0),
+        (turboBoost * turboLoad + (nitroActive ? 0.028 : 0)) * (1 - sm * 0.4),
         now,
         0.06
       );
     }
 
     if (this.nitroGain && this.nitroFilter) {
-      this.nitroGain.gain.setTargetAtTime(nitroActive ? 0.25 : 0, now, 0.04);
-      this.nitroFilter.frequency.setTargetAtTime(nitroActive ? 920 + rpm * 540 : 420, now, 0.05);
+      this.nitroGain.gain.setTargetAtTime(nitroActive ? 0.25 * (1 - sm * 0.3) : 0, now, 0.04);
+      this.nitroFilter.frequency.setTargetAtTime(
+        (nitroActive ? 920 + rpm * 540 : 420) * slowPitchScale,
+        now,
+        0.05
+      );
     }
 
     if (this.windGain && this.windFilter) {
       const speedFactor = Math.max(0, Math.min(1, (speedKmh - 52) / 95));
       const airBoost = airborne ? 0.042 : 0;
-      const targetWind = speedFactor * 0.085 + airBoost;
+      const targetWind = (speedFactor * 0.085 + airBoost) * (1 - sm * 0.35);
       this.windGain.gain.setTargetAtTime(targetWind, now, 0.09);
       this.windFilter.frequency.setTargetAtTime(
-        280 + speedFactor * 640 + (airborne ? 240 : 0),
+        (280 + speedFactor * 640 + (airborne ? 240 : 0)) * slowPitchScale,
         now,
         0.08
       );
     }
+  }
+
+  /** Deep cinematic bass dive when entering Slow-Motion Flip Moment */
+  playSlowMoEnter(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(195, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.26);
+    g.gain.setValueAtTime(0.15, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+
+  /** Crisp anime whoosh + celebratory ascending chime when returning to 1.0x speed */
+  playSlowMoSnap(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [587.33, 880, 1174.66];
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + i * 0.042;
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.085, t0 + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.21);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.23);
+    });
   }
 
   silenceLoops(): void {

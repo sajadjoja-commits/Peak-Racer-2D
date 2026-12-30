@@ -1,4 +1,4 @@
-const CACHE_NAME = 'peak-racer-v1';
+const CACHE_NAME = 'peak-racer-v2';
 
 const PRECACHE_URLS = [
   './',
@@ -8,7 +8,7 @@ const PRECACHE_URLS = [
   './assets/icon-512.png',
   './assets/icon-512-maskable.png',
   './assets/apple-touch-icon.png',
-  './assets/aistudio/1798387405579_1d49508f.jpg',
+  './assets/cover-art.jpg',
 ];
 
 self.addEventListener('install', (event) => {

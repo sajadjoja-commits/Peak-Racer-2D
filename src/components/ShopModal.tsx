@@ -149,13 +149,13 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         />
 
         {/* Header Bar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/85 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <h2 className="font-display text-xl font-black text-white sm:text-2xl lg:text-3xl">
-              المتجر
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-white/10 bg-[#0A1019]/85 px-3 py-2 sm:gap-2.5 sm:px-5 sm:py-3">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+            <h2 className="anime-skew rounded-lg border border-amber-400/55 bg-amber-500/18 px-2.5 py-0.5 font-display text-base font-black text-white sm:text-xl lg:text-2xl">
+              <span className="anime-unskew block">المتجر</span>
             </h2>
-            <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-1 text-sm font-black text-amber-300">
-              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+            <div className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-xs font-black text-amber-300 sm:gap-1.5 sm:px-3 sm:py-1 sm:text-sm">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" fill="#D97706" />
                 <circle cx="12" cy="12" r="7.5" fill="#FACC15" />
               </svg>
@@ -163,8 +163,8 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 {save.coins.toLocaleString()}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/12 px-3 py-1 text-sm font-black text-cyan-300">
-              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+            <div className="flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 text-xs font-black text-cyan-300 sm:gap-1.5 sm:px-3 sm:py-1 sm:text-sm">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
                 <polygon points="12,2 21,9.5 12,22 3,9.5" fill="#06B6D4" />
                 <polygon points="12,2 17,9.5 12,22 7,9.5" fill="#67E8F9" opacity="0.88" />
               </svg>
@@ -174,64 +174,66 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             </div>
           </div>
 
-          {/* Segmented Tabs */}
-          <div
-            className="flex items-center gap-1 rounded-xl border border-white/12 bg-[#080C12] p-1"
-            role="tablist"
-          >
-            {(
-              [
-                ['gems', 'حزم الجواهر'],
-                ['bundles', 'السيارات والحزم'],
-                ['perks', 'المزايا الخاصة'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                data-testid={`shop-tab-${id}`}
-                aria-selected={tab === id}
-                onClick={() => setTab(id)}
-                className={`min-h-[36px] whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-black transition-all active:scale-95 sm:px-4 sm:text-sm ${
-                  tab === id
-                    ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow'
-                    : 'text-slate-300 hover:bg-white/6 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            data-testid="shop-close-btn"
-            onClick={onClose}
-            aria-label="إغلاق المتجر"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 bg-white/5 text-slate-200 transition-all hover:bg-white/15 active:scale-95"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-5 w-5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              aria-hidden="true"
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Segmented Tabs */}
+            <div
+              className="flex items-center gap-0.5 rounded-xl border border-white/12 bg-[#080C12] p-0.5 sm:gap-1 sm:p-1"
+              role="tablist"
             >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+              {(
+                [
+                  ['gems', 'الجواهر'],
+                  ['bundles', 'السيارات والحزم'],
+                  ['perks', 'المزايا'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  data-testid={`shop-tab-${id}`}
+                  aria-selected={tab === id}
+                  onClick={() => setTab(id)}
+                  className={`min-h-[28px] whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-black transition-all active:scale-95 sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
+                    tab === id
+                      ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow'
+                      : 'text-slate-300 hover:bg-white/6 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              data-testid="shop-close-btn"
+              onClick={onClose}
+              aria-label="إغلاق المتجر"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/5 text-slate-200 transition-all hover:bg-white/15 active:scale-95 sm:h-9 sm:w-9"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4.5 w-4.5 sm:h-5 sm:w-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                aria-hidden="true"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content */}
-        <div className="modal-scroll flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="modal-scroll flex-1 overflow-y-auto p-3.5 sm:p-5">
           {/* TAB 1: GEMS PACKS */}
           {tab === 'gems' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="space-y-3 sm:space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 [@media(max-height:420px)]:hidden">
                 <div>
-                  <h3 className="font-display text-lg font-black text-white sm:text-xl">
+                  <h3 className="font-display text-base font-black text-white sm:text-xl">
                     حزم الجواهر النادرة
                   </h3>
                   <p className="text-xs text-slate-300 sm:text-sm">
@@ -240,7 +242,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
                 {GEMS_PACK_ORDER.map((id) => {
                   const product = STORE_PRODUCTS[id];
                   const isBuying = purchasingId === id;

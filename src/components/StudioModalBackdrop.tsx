@@ -38,7 +38,7 @@ export const StudioModalBackdrop: React.FC<StudioModalBackdropProps> = ({
     >
       {/* Subtle full-bleed official game cover atmosphere */}
       <img
-        src="./assets/aistudio/1798387405579_1d49508f.jpg"
+        src="./assets/cover-art.jpg"
         alt=""
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover object-center opacity-[0.09] saturate-125"

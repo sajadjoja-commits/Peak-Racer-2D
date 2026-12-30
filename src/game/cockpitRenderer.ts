@@ -2343,8 +2343,8 @@ export class CockpitRenderer {
         ctx.fillText(`${Math.round(nitroFrac * 100)}%`, gX, gY + 1);
 
         ctx.fillStyle = '#38BDF8';
-        ctx.font = '800 10px "JetBrains Mono", sans-serif';
-        ctx.fillText('NITRO', turboX + 38, turboY - 18);
+        ctx.font = '800 10px "Cairo", sans-serif';
+        ctx.fillText('نيترو', turboX + 38, turboY - 18);
 
         // Live 3-bar status LEDs
         const ledCols = ['#22C55E', '#38BDF8', '#F59E0B'];
@@ -2416,14 +2416,14 @@ export class CockpitRenderer {
         ctx.arc(gx + 14, carDotY, 3.5, 0, Math.PI * 2);
         ctx.fill();
 
-        // GPS Header label
+        // GPS Header label (Arabic)
         ctx.fillStyle = '#7DD3FC';
-        ctx.font = '800 9px "JetBrains Mono", sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText('TERRAIN RADAR', gx + 12, gy + 14);
+        ctx.font = '800 10px "Cairo", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('رادار التضاريس', gx + gw - 24, gy + 14);
         ctx.fillStyle = '#22C55E';
         ctx.beginPath();
-        ctx.arc(gx + gw - 14, gy + 12, 3, 0, Math.PI * 2);
+        ctx.arc(gx + gw - 12, gy + 13, 3, 0, Math.PI * 2);
         ctx.fill();
       }
     }

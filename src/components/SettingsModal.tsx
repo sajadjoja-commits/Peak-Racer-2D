@@ -60,12 +60,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           aria-hidden="true"
         />
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-[#0A1019]/80 px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300 shadow-[0_0_16px_rgba(245,158,11,0.18)]">
+        <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-[#0A1019]/85 px-4 py-2.5 sm:px-5 sm:py-3">
+          <div className="flex items-center gap-2.5">
+            <div className="anime-skew flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/50 bg-amber-500/18 text-amber-300 shadow-[0_0_16px_rgba(245,158,11,0.18)] sm:h-9 sm:w-9">
               <svg
                 viewBox="0 0 24 24"
-                className="h-5 w-5"
+                className="anime-unskew h-4.5 w-4.5 sm:h-5 sm:w-5"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2.1"
@@ -80,10 +80,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </svg>
             </div>
             <div>
-              <h2 className="font-display text-2xl font-black text-white sm:text-3xl">
+              <h2 className="font-display text-lg font-black text-white sm:text-2xl">
                 الإعدادات
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-[11px] text-slate-400 [@media(max-height:460px)]:hidden">
                 تخصيص الصوت، الرسومات، وأزرار التحكم — تُحفظ تلقائياً على جهازك
               </p>
             </div>
@@ -94,11 +94,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             data-testid="close-settings-btn"
             onClick={onClose}
             aria-label="إغلاق الإعدادات"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95 sm:h-9 sm:w-9"
           >
             <svg
               viewBox="0 0 24 24"
-              className="h-5 w-5"
+              className="h-4.5 w-4.5 sm:h-5 sm:w-5"
               fill="none"
               stroke="currentColor"
               strokeWidth="2.2"
@@ -109,10 +109,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Settings Controls Body */}
-        <div className="modal-scroll flex-1 space-y-4 overflow-y-auto p-5">
+        {/* Settings Controls Body — Clean 2-Column Landscape Grid */}
+        <div className="modal-scroll grid flex-1 grid-cols-1 gap-3 overflow-y-auto p-3.5 sm:grid-cols-2 sm:p-4">
           {/* Audio Group */}
-          <section className="carbon-subcard rounded-2xl border border-white/10 p-4">
+          <section className="carbon-subcard rounded-2xl border border-white/10 p-3.5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
@@ -287,10 +287,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* Controls Group */}
-          <section className="carbon-subcard rounded-2xl border border-white/10 p-4">
-            <div className="mb-2.5 flex items-center gap-2">
+          <section className="carbon-subcard rounded-2xl border border-white/10 p-3.5 sm:col-span-2">
+            <div className="mb-2 flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
-              <h3 className="font-display text-lg font-extrabold text-emerald-200">
+              <h3 className="font-display text-base font-extrabold text-emerald-200 sm:text-lg">
                 حجم أزرار التحكم (الدواسات)
               </h3>
             </div>
@@ -309,7 +309,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     aria-checked={active}
                     data-testid={`control-size-${opt.id}`}
                     onClick={() => onUpdateSettings({ controlSize: opt.id })}
-                    className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-extrabold transition-all active:scale-95 sm:text-sm ${
+                    className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-extrabold transition-all active:scale-95 sm:min-h-[40px] sm:text-sm ${
                       active
                         ? 'bg-emerald-500 text-slate-950 shadow-md'
                         : 'text-slate-300 hover:bg-white/6 hover:text-white'
@@ -323,9 +323,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* Danger Zone: Reset Progress with Inline Arabic Confirmation */}
-          <section className="rounded-2xl border border-red-500/25 bg-red-950/20 p-4">
+          <section className="rounded-2xl border border-red-500/25 bg-red-950/20 p-3.5 sm:col-span-2">
             {!confirmReset ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div>
                   <div className="text-sm font-extrabold text-red-200">إعادة ضبط التقدم</div>
                   <div className="text-xs text-red-300/75">
@@ -336,7 +336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   data-testid="reset-progress-trigger"
                   onClick={() => setConfirmReset(true)}
-                  className="min-h-[40px] rounded-xl border border-red-400/45 bg-red-500/18 px-4 py-2 text-xs font-black text-red-200 transition-all hover:bg-red-500/30 active:scale-95 sm:text-sm"
+                  className="min-h-[36px] rounded-xl border border-red-400/45 bg-red-500/18 px-3.5 py-1.5 text-xs font-black text-red-200 transition-all hover:bg-red-500/30 active:scale-95 sm:min-h-[40px] sm:text-sm"
                 >
                   إعادة ضبط التقدم
                 </button>
@@ -345,7 +345,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div
                 ref={confirmBoxRef}
                 data-testid="reset-confirm-box"
-                className="space-y-3 rounded-xl border border-red-400/50 bg-[#1B0D12] p-3.5"
+                className="space-y-2.5 rounded-xl border border-red-400/50 bg-[#1B0D12] p-3"
               >
                 <div className="text-sm font-black text-red-200">
                   هل أنت متأكد من مسح جميع بيانات اللعب؟
@@ -362,7 +362,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setConfirmReset(false);
                       onClose();
                     }}
-                    className="min-h-[40px] flex-1 rounded-xl bg-red-500 px-4 py-2 text-xs font-black text-white shadow-lg transition-all hover:bg-red-400 active:scale-95 sm:text-sm"
+                    className="min-h-[36px] flex-1 rounded-xl bg-red-500 px-3.5 py-1.5 text-xs font-black text-white shadow-lg transition-all hover:bg-red-400 active:scale-95 sm:text-sm"
                   >
                     نعم، امسح التقدم
                   </button>
@@ -370,7 +370,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     data-testid="cancel-reset-btn"
                     onClick={() => setConfirmReset(false)}
-                    className="min-h-[40px] flex-1 rounded-xl border border-white/15 bg-white/8 px-4 py-2 text-xs font-extrabold text-slate-200 transition-all hover:bg-white/15 active:scale-95 sm:text-sm"
+                    className="min-h-[36px] flex-1 rounded-xl border border-white/15 bg-white/8 px-3.5 py-1.5 text-xs font-extrabold text-slate-200 transition-all hover:bg-white/15 active:scale-95 sm:text-sm"
                   >
                     إلغاء
                   </button>
@@ -381,11 +381,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end border-t border-white/10 bg-[#090F17] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-end border-t border-white/10 bg-[#090F17] px-4 py-2 sm:px-5 sm:py-3">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[42px] rounded-xl bg-gradient-to-l from-amber-400 to-amber-500 px-7 py-2 font-display text-base font-black text-slate-950 shadow-lg transition-all hover:brightness-105 active:scale-95"
+            className="btn-racing-primary min-h-[36px] rounded-xl px-6 py-1.5 font-display text-sm font-black text-slate-950 transition-all active:scale-95 sm:min-h-[42px] sm:text-base"
           >
             حفظ وإغلاق
           </button>

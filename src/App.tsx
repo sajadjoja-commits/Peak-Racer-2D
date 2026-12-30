@@ -46,6 +46,7 @@ import {
   VEHICLES,
 } from './game/progression';
 import { GameRenderer } from './game/renderer';
+import { renderVictoryCutscene, VICTORY_CUTSCENE_DURATION } from './game/victoryCinematic';
 import type {
   BiomeId,
   CameraViewMode,
@@ -167,6 +168,7 @@ export default function App() {
   // Track already-banked run earnings so Mid-Stage Revive never double-counts coins or gems
   const bankedRunCoinsRef = useRef<number>(0);
   const bankedRunGemsRef = useRef<number>(0);
+  const victoryCutsceneTimerRef = useRef<number>(0);
 
   const keyInputRef = useRef<InputState>({ gas: false, brake: false, nitro: false });
   const touchInputRef = useRef<InputState>({ gas: false, brake: false, nitro: false });
@@ -183,7 +185,8 @@ export default function App() {
 
   // Mirror state machine to document.body.dataset.state
   useEffect(() => {
-    const mapped = phase === 'crashing' ? 'playing' : phase;
+    const mapped =
+      phase === 'crashing' || phase === 'victory_cutscene' ? 'playing' : phase;
     document.body.dataset.state = mapped;
   }, [phase]);
 
@@ -258,6 +261,17 @@ export default function App() {
     setActiveInput({ gas: false, brake: false, nitro: false });
   }, []);
 
+  const showShopToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setShopToast({ id: Date.now(), message });
+    toastTimerRef.current = window.setTimeout(() => {
+      setShopToast(null);
+      toastTimerRef.current = null;
+    }, 3400);
+  }, []);
+
   const buildSimulation = useCallback((currentSave: SaveData) => {
     const prevBestMeters = getBestMetersForMode(currentSave);
     const sim = new GameSimulation(
@@ -273,6 +287,7 @@ export default function App() {
     simRef.current = sim;
     bankedRunCoinsRef.current = 0;
     bankedRunGemsRef.current = 0;
+    victoryCutsceneTimerRef.current = 0;
     stuntBannerRef.current = null;
     setHud(createInitialHud(currentSave));
   }, []);
@@ -372,6 +387,12 @@ export default function App() {
     [clearInputs]
   );
 
+  const handleSkipVictoryCutscene = useCallback(() => {
+    if (phaseRef.current !== 'victory_cutscene') return;
+    soundRef.current?.playUiClick();
+    finalizeGameOver('victory');
+  }, [finalizeGameOver]);
+
   const startRun = useCallback(
     (overrideSave?: SaveData, playLaunchFanfare = false) => {
       soundRef.current?.unlock();
@@ -379,6 +400,7 @@ export default function App() {
         document.activeElement.blur();
       }
       clearInputs();
+      victoryCutsceneTimerRef.current = 0;
       setGarageOpen(false);
       setShopOpen(false);
       setStagesOpen(false);
@@ -469,7 +491,12 @@ export default function App() {
     setAdBusy(true);
     try {
       const res = await showRewardedAd('شاهد إعلان للإنعاش (+1 جوهرة / إكمال السباق)');
-      if (!res.rewarded || !simRef.current) return;
+      if (!res.rewarded || !simRef.current) {
+        if (!res.shown && res.error) {
+          showShopToast('تعذّر تحميل الإعلان حالياً، تحقق من الاتصال وحاول مجدداً.');
+        }
+        return;
+      }
 
       // Award +1 Rare Gem and revive back into the race without deducting existing gems
       const curSave = saveRef.current;
@@ -512,7 +539,7 @@ export default function App() {
     } finally {
       setAdBusy(false);
     }
-  }, [adBusy, clearInputs]);
+  }, [adBusy, clearInputs, showShopToast]);
 
   const handleAdDoubleCoins = useCallback(async () => {
     if (adBusy || victoryCoinsDoubled || !runSummary || runSummary.reason !== 'victory') return;
@@ -523,7 +550,12 @@ export default function App() {
     setAdBusy(true);
     try {
       const res = await showRewardedAd('مضاعفة العملات ×2');
-      if (!res.rewarded) return;
+      if (!res.rewarded) {
+        if (!res.shown && res.error) {
+          showShopToast('تعذّر تحميل الإعلان حالياً، حاول بعد قليل.');
+        }
+        return;
+      }
       updateSave((prev) => ({
         ...prev,
         coins: prev.coins + bonus,
@@ -533,7 +565,7 @@ export default function App() {
     } finally {
       setAdBusy(false);
     }
-  }, [adBusy, runSummary, updateSave, victoryCoinsDoubled]);
+  }, [adBusy, runSummary, showShopToast, updateSave, victoryCoinsDoubled]);
 
   const handleWatchFreeGemAd = useCallback(async () => {
     if (adBusy) return;
@@ -543,7 +575,12 @@ export default function App() {
     setAdBusy(true);
     try {
       const res = await showRewardedAd('جوهرة مجانية (+1 جوهرة)');
-      if (!res.rewarded) return;
+      if (!res.rewarded) {
+        if (!res.shown && res.error) {
+          showShopToast('تعذّر تحميل الإعلان حالياً، تحقق من الإنترنت وحاول مجدداً.');
+        }
+        return;
+      }
       const now = Date.now();
       markFreeGemAdClaimed(now);
       setLastFreeGemClaim(now);
@@ -556,7 +593,7 @@ export default function App() {
     } finally {
       setAdBusy(false);
     }
-  }, [adBusy, lastFreeGemClaim, updateSave]);
+  }, [adBusy, lastFreeGemClaim, showShopToast, updateSave]);
 
   const handleToggleMute = useCallback(() => {
     soundRef.current?.unlock();
@@ -803,17 +840,6 @@ export default function App() {
     setSave(next);
   }, []);
 
-  const showShopToast = useCallback((message: string) => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    setShopToast({ id: Date.now(), message });
-    toastTimerRef.current = window.setTimeout(() => {
-      setShopToast(null);
-      toastTimerRef.current = null;
-    }, 3400);
-  }, []);
-
   const handleOpenShop = useCallback((tab: ShopTab = 'gems') => {
     soundRef.current?.unlock();
     soundRef.current?.playUiClick();
@@ -958,6 +984,13 @@ export default function App() {
         return;
       }
 
+      if (phaseRef.current === 'victory_cutscene' && !anyModalOpenRef.current) {
+        if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') {
+          handleSkipVictoryCutscene();
+        }
+        return;
+      }
+
       if (phaseRef.current === 'gameover' && !anyModalOpenRef.current) {
         if (e.code === 'Enter' || e.code === 'Space') {
           startRun();
@@ -1037,7 +1070,16 @@ export default function App() {
       window.removeEventListener('blur', onBlurOrHide);
       document.removeEventListener('visibilitychange', onBlurOrHide);
     };
-  }, [clearInputs, enterRaceWithLoading, handlePause, handleToggleCameraMode, handleToggleMute, startRun, syncCombinedInput]);
+  }, [
+    clearInputs,
+    enterRaceWithLoading,
+    handlePause,
+    handleSkipVictoryCutscene,
+    handleToggleCameraMode,
+    handleToggleMute,
+    startRun,
+    syncCombinedInput,
+  ]);
 
   // Mount Canvas, Renderer, SoundEngine, and single 60 FPS requestAnimationFrame loop ONCE
   useEffect(() => {
@@ -1184,6 +1226,12 @@ export default function App() {
           timer: 1.5,
         };
       },
+      onSlowMoStart: () => {
+        soundRef.current?.playSlowMoEnter();
+      },
+      onSlowMoEnd: () => {
+        soundRef.current?.playSlowMoSnap();
+      },
       onCrash: () => {
         soundRef.current?.playCrash();
         phaseRef.current = 'crashing';
@@ -1229,10 +1277,36 @@ export default function App() {
         currentPhase === 'gameover';
 
       if (sim && renderer) {
+        let renderedCutsceneFrame = false;
+
         if (currentPhase === 'title' && !anyModalOpenRef.current && !loadingActiveRef.current) {
           needsStaticRender = true;
           sim.stepIdle(dt);
-          sound?.updateEngine(0.14, 0, false, false, sim.vehicleId, 0, false);
+          sound?.updateEngine(0.14, 0, false, false, sim.vehicleId, 0, false, 0);
+        } else if (
+          currentPhase === 'victory_cutscene' &&
+          !anyModalOpenRef.current &&
+          !loadingActiveRef.current
+        ) {
+          needsStaticRender = true;
+          sound?.silenceLoops();
+          victoryCutsceneTimerRef.current += dt;
+          const progress = Math.min(1, victoryCutsceneTimerRef.current / VICTORY_CUTSCENE_DURATION);
+          const activeSettings = saveRef.current.settings;
+          renderVictoryCutscene(
+            ctx,
+            sim,
+            viewW,
+            viewH,
+            progress,
+            sim.elapsedTime + victoryCutsceneTimerRef.current,
+            activeSettings.graphicsQuality
+          );
+          renderedCutsceneFrame = true;
+
+          if (victoryCutsceneTimerRef.current >= VICTORY_CUTSCENE_DURATION) {
+            finalizeGameOver('victory');
+          }
         } else if (
           (currentPhase === 'playing' || currentPhase === 'crashing') &&
           !anyModalOpenRef.current &&
@@ -1252,7 +1326,8 @@ export default function App() {
             !sim.body.crashed && !sim.victoryReached && sim.fuel > 0 && !sim.timeExpiredTriggered,
             sim.vehicleId,
             sim.body.speedKmh,
-            sim.stunts.airTime > 0.15
+            sim.stunts.airTime > 0.15,
+            sim.flipSlowMoIntensity
           );
 
           if (stuntBannerRef.current) {
@@ -1313,7 +1388,11 @@ export default function App() {
           }
 
           if (result.finishedVictory) {
-            finalizeGameOver('victory');
+            victoryCutsceneTimerRef.current = 0;
+            clearInputs();
+            sound?.silenceLoops();
+            phaseRef.current = 'victory_cutscene';
+            setPhase('victory_cutscene');
           } else if (result.finishedCrashSlowMo) {
             finalizeGameOver('flipped');
           } else if (result.timeExpiredEnded) {
@@ -1325,7 +1404,7 @@ export default function App() {
           sound?.silenceLoops();
         }
 
-        if (!isStaticModal || needsStaticRender) {
+        if (!renderedCutsceneFrame && (!isStaticModal || needsStaticRender)) {
           const effectiveCam: CameraViewMode =
             currentPhase === 'title' ? 'side' : cameraModeRef.current;
           const activeSettings = saveRef.current.settings;
@@ -1352,7 +1431,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       soundRef.current?.dispose();
     };
-  }, [buildSimulation, finalizeGameOver]);
+  }, [buildSimulation, clearInputs, finalizeGameOver]);
 
   return (
     <main
@@ -1419,6 +1498,26 @@ export default function App() {
           onPause={handlePause}
           onRestart={() => startRun()}
         />
+      )}
+
+      {/* 3D Finish-Line Victory Cutscene Skip Button */}
+      {phase === 'victory_cutscene' && !loadingActive && (
+        <div
+          dir="rtl"
+          className="pointer-events-none fixed inset-0 z-30 flex items-start justify-end p-3 sm:p-4"
+        >
+          <button
+            type="button"
+            data-testid="skip-cutscene-btn"
+            onClick={handleSkipVictoryCutscene}
+            className="anime-skew pointer-events-auto flex items-center gap-1.5 rounded-lg border-2 border-amber-300/80 bg-[#080e1c]/85 px-3.5 py-1.5 text-xs font-black text-amber-200 shadow-[3px_3px_0_rgba(2,6,23,0.92)] backdrop-blur-md transition-transform active:scale-95 hover:bg-amber-400/20"
+          >
+            <span className="anime-unskew flex items-center gap-1.5">
+              <span>تخطي</span>
+              <span aria-hidden="true" className="text-[11px]">⏭</span>
+            </span>
+          </button>
+        </div>
       )}
 
       {/* Pause Modal */}

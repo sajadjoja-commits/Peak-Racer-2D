@@ -340,3 +340,68 @@ test('Buggy Eco Climber burns 15% less fuel, Monster resists Snow slip, and Peak
   assert.ok(rocketSim.stats.maxSpeedKmhCap >= 230, 'Peak Rocket should support elevated speedometer top cap');
 });
 
+test('mid-air full flip triggers brief slow-motion action cam (~0.35x for ~1s), snaps back cleanly to 1.0x, and respects cooldown', () => {
+  const sim = new GameSimulation('dubai', 'rally', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+
+  // Launch high into the air with fast backflip rotation
+  sim.body.y -= 950;
+  sim.body.vy = -120;
+  sim.body.vx = 240;
+  sim.body.airborne = true;
+  sim.body.omega = -8.5;
+
+  let slowMoStarted = 0;
+  let slowMoEnded = 0;
+  let minTimeScale = 1.0;
+
+  for (let i = 0; i < 140; i++) {
+    // Keep vehicle airborne so we observe the full slow-mo window cleanly
+    if (sim.body.y > sim.terrain.getSurfaceHeight(sim.body.x) - 420) {
+      sim.body.y -= 500;
+      sim.body.vy = -80;
+    }
+    if (slowMoStarted === 0) {
+      sim.body.omega = -8.5;
+    }
+    sim.step(
+      1 / 60,
+      { gas: true, brake: false, nitro: false },
+      {
+        onSlowMoStart: () => {
+          slowMoStarted += 1;
+        },
+        onSlowMoEnd: () => {
+          slowMoEnded += 1;
+        },
+      }
+    );
+    minTimeScale = Math.min(minTimeScale, sim.currentTimeScale);
+  }
+
+  assert.equal(slowMoStarted, 1, 'completing a mid-air flip should trigger slow-mo once (respecting cooldown)');
+  assert.equal(slowMoEnded, 1, 'slow-mo should finish cleanly within ~1s and call onSlowMoEnd');
+  assert.ok(
+    minTimeScale <= 0.45 && minTimeScale >= 0.3,
+    `slow-mo timeScale should dip to ~0.35x, got ${minTimeScale.toFixed(3)}`
+  );
+  assert.ok(
+    Math.abs(sim.currentTimeScale - 1.0) < 0.02,
+    `timeScale should recover back to 1.0x after slow-mo ends, got ${sim.currentTimeScale}`
+  );
+  assert.ok(sim.flipSlowMoCooldown > 0, 'cooldown should remain active right after slow-mo ends');
+
+  // Verify revive() cleanly cancels any active slow-mo
+  sim.flipSlowMoTimer = 0.6;
+  sim.flipSlowMoIntensity = 0.9;
+  sim.currentTimeScale = 0.35;
+  sim.revive();
+  assert.equal(sim.flipSlowMoTimer, 0);
+  assert.equal(sim.flipSlowMoIntensity, 0);
+  assert.equal(sim.currentTimeScale, 1.0);
+});
+
+

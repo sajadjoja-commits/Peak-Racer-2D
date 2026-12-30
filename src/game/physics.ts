@@ -41,10 +41,15 @@ export interface PhysicsCallbacks {
   onNewBestPassed?: () => void;
   onStageVictory?: () => void;
   onPerkTriggered?: (perkId: VehiclePerkId, label: string, sublabel: string) => void;
+  onSlowMoStart?: (label: string, isBackFlip: boolean) => void;
+  onSlowMoEnd?: () => void;
   onCrash?: (x: number, y: number) => void;
   onOutOfFuel?: () => void;
   onTimeExpired?: () => void;
 }
+
+export const FLIP_SLOWMO_DURATION = 0.95; // seconds (0.8s - 1.2s)
+export const FLIP_SLOWMO_COOLDOWN = 4.2; // seconds between slow-mo triggers
 
 export class GameSimulation {
   readonly terrain: TerrainWorld;
@@ -79,6 +84,15 @@ export class GameSimulation {
   rollcageChargesRemaining = 0;
   perkFlashTimer = 0;
   private landingBoostCooldown = 0;
+
+  // Dynamic Slow-Motion Flip Action Cam state
+  flipSlowMoTimer = 0;
+  flipSlowMoCooldown = 0;
+  flipSlowMoIntensity = 0; // 0..1 smooth envelope
+  flipSlowMoLabel: string | null = null;
+  flipSlowMoIsBackFlip = true;
+  currentTimeScale = 1.0;
+  private airborneFlipSlowMoTriggered = false;
 
   distanceMeters = 0;
   maxX = VEHICLE_START_X;
@@ -180,6 +194,11 @@ export class GameSimulation {
     this.outOfFuelTimer = 0;
     this.outOfFuelTriggered = false;
     this.crashSlowMoTimer = 0;
+    this.flipSlowMoTimer = 0;
+    this.flipSlowMoIntensity = 0;
+    this.flipSlowMoLabel = null;
+    this.currentTimeScale = 1.0;
+    this.airborneFlipSlowMoTriggered = false;
     this.gameOverReason = null;
     this.shieldTimer = 2.8;
     this.rollcageShieldActive = false;
@@ -415,6 +434,9 @@ export class GameSimulation {
     if (this.landingBoostCooldown > 0) {
       this.landingBoostCooldown = Math.max(0, this.landingBoostCooldown - dt);
     }
+    if (this.flipSlowMoCooldown > 0) {
+      this.flipSlowMoCooldown = Math.max(0, this.flipSlowMoCooldown - dt);
+    }
 
     // Decay screen shake & hitstop in real time
     this.trauma = Math.max(0, this.trauma - dt * 1.9);
@@ -429,7 +451,30 @@ export class GameSimulation {
       };
     }
 
-    const timeScale = this.body.crashed ? 0.24 : 1.0;
+    // Smooth Slow-Motion Flip Action Cam envelope (dips to ~0.35x for 0.95s real-time)
+    if (this.flipSlowMoTimer > 0 && !this.body.crashed && !this.victoryReached) {
+      this.flipSlowMoTimer = Math.max(0, this.flipSlowMoTimer - dt);
+      const frac = 1 - this.flipSlowMoTimer / FLIP_SLOWMO_DURATION; // 0 -> 1
+      const rampIn = Math.min(1, frac / 0.14);
+      const rampOut = Math.min(1, (1 - frac) / 0.24);
+      this.flipSlowMoIntensity = Math.max(0, Math.min(rampIn, rampOut));
+      if (this.flipSlowMoTimer <= 0) {
+        this.flipSlowMoIntensity = 0;
+        this.flipSlowMoLabel = null;
+        callbacks.onSlowMoEnd?.();
+      }
+    } else {
+      this.flipSlowMoTimer = 0;
+      this.flipSlowMoIntensity = 0;
+      this.flipSlowMoLabel = null;
+    }
+
+    const timeScale = this.body.crashed
+      ? 0.24
+      : this.flipSlowMoIntensity > 0
+        ? 1.0 - 0.65 * this.flipSlowMoIntensity
+        : 1.0;
+    this.currentTimeScale = timeScale;
     const simDt = dt * timeScale;
 
     if (this.body.crashed) {
@@ -646,6 +691,42 @@ export class GameSimulation {
       simDt,
       this.body.crashed
     );
+
+    // Trigger Slow-Motion Flip Moment mid-air upon completing a full frontflip or backflip
+    if (!this.body.airborne) {
+      this.airborneFlipSlowMoTriggered = false;
+    } else if (
+      !this.body.crashed &&
+      !this.victoryReached &&
+      !this.airborneFlipSlowMoTriggered &&
+      this.flipSlowMoCooldown <= 0 &&
+      Math.abs(this.stunts.cumulativeRotation) >= Math.PI * 1.68
+    ) {
+      this.airborneFlipSlowMoTriggered = true;
+      this.flipSlowMoTimer = FLIP_SLOWMO_DURATION;
+      this.flipSlowMoCooldown = FLIP_SLOWMO_COOLDOWN;
+      this.flipSlowMoIntensity = 0.35;
+      this.flipSlowMoIsBackFlip = this.stunts.cumulativeRotation < 0;
+      this.flipSlowMoLabel = this.flipSlowMoIsBackFlip ? 'شقلبة خلفية!' : 'شقلبة أمامية!';
+      callbacks.onSlowMoStart?.(this.flipSlowMoLabel, this.flipSlowMoIsBackFlip);
+    }
+
+    // Glowing anime motion trail sparks while in Slow-Motion Flip window
+    if (this.flipSlowMoIntensity > 0.15 && !this.body.crashed) {
+      const trailColor = this.flipSlowMoIsBackFlip ? '#FACC15' : '#38BDF8';
+      this.spawnParticle(
+        this.body.x + (Math.random() - 0.5) * 32,
+        this.body.y + (Math.random() - 0.5) * 20,
+        -this.body.vx * 0.18 + (Math.random() - 0.5) * 35,
+        -this.body.vy * 0.18 + (Math.random() - 0.5) * 35,
+        5.5,
+        1,
+        trailColor,
+        0.38,
+        0,
+        'spark'
+      );
+    }
     if (stuntEvents.length > 0) {
       let totalBonus = 0;
       const scaledEvents: StuntEvent[] = stuntEvents.map((ev) => {
@@ -849,18 +930,19 @@ export class GameSimulation {
     const targetCamX = this.body.x + speedLookAhead;
     const targetCamY = this.body.y - 42 + Math.max(-50, Math.min(55, this.body.vy * 0.08));
     const speedRatio = Math.min(1, Math.hypot(this.body.vx, this.body.vy) / 760);
-    const targetZoom = this.body.crashed || this.victoryReached ? 1.12 : 1.0 - speedRatio * 0.13;
+    const baseZoom = this.body.crashed || this.victoryReached ? 1.12 : 1.0 - speedRatio * 0.13;
+    const targetZoom = baseZoom + this.flipSlowMoIntensity * 0.14;
 
     const camRate = 1 - Math.exp(-6.5 * dt);
     this.cameraX += (targetCamX - this.cameraX) * camRate;
     this.cameraY += (targetCamY - this.cameraY) * camRate;
-    this.cameraZoom += (targetZoom - this.cameraZoom) * (1 - Math.exp(-3.2 * dt));
+    this.cameraZoom += (targetZoom - this.cameraZoom) * (1 - Math.exp(-(3.2 + this.flipSlowMoIntensity * 3.5) * dt));
 
     return {
       finishedCrashSlowMo: this.body.crashed && this.crashSlowMoTimer >= 1.15,
       outOfFuelEnded,
       timeExpiredEnded,
-      finishedVictory: this.victoryReached && this.victoryCelebrationTimer >= 1.65,
+      finishedVictory: this.victoryReached && this.victoryCelebrationTimer >= 0.55,
     };
   }
 

@@ -599,11 +599,100 @@ export class GameRenderer {
       this.drawSpeedLinesOverlay(ctx, width, height, sim.body.speedKmh, sim.body.nitroActive, t);
     }
 
-    // 16. Crash slow-mo vignette
+    // 16. Dynamic Slow-Motion Flip Action Cam Overlay (letterbox bars, anime speed lines, glowing arc)
+    if (sim.flipSlowMoIntensity > 0.01 && !sim.body.crashed) {
+      this.drawSlowMoActionOverlay(ctx, sim, width, height, t, quality);
+    }
+
+    // 17. Crash slow-mo vignette
     if (sim.body.crashed) {
       ctx.fillStyle = 'rgba(130, 18, 18, 0.22)';
       ctx.fillRect(0, 0, width, height);
     }
+  }
+
+  private drawSlowMoActionOverlay(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    width: number,
+    height: number,
+    time: number,
+    quality: RenderOptions['graphicsQuality']
+  ): void {
+    const intensity = Math.max(0, Math.min(1, sim.flipSlowMoIntensity));
+    const accent = sim.flipSlowMoIsBackFlip ? '#FACC15' : '#38BDF8';
+    const accentSoft = sim.flipSlowMoIsBackFlip
+      ? 'rgba(250, 204, 21, 0.24)'
+      : 'rgba(56, 189, 248, 0.24)';
+
+    ctx.save();
+    // Subtle dramatic cinematic vignette
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const outerR = Math.hypot(cx, cy);
+    const vig = ctx.createRadialGradient(cx, cy, outerR * 0.42, cx, cy, outerR);
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, `rgba(4, 9, 20, ${(0.42 * intensity).toFixed(3)})`);
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
+
+    // Energetic Anime Radial Action Speed Lines around edges
+    if (quality !== 'low') {
+      const rays = quality === 'high' ? 26 : 16;
+      ctx.save();
+      ctx.globalAlpha = 0.55 * intensity;
+      ctx.strokeStyle = accent;
+      for (let i = 0; i < rays; i++) {
+        const a = (i / rays) * Math.PI * 2 + Math.sin(time * 8 + i) * 0.03;
+        const innerR = outerR * (0.62 + (i % 3) * 0.06);
+        ctx.lineWidth = i % 2 === 0 ? 2.6 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR);
+        ctx.lineTo(cx + Math.cos(a) * outerR * 1.05, cy + Math.sin(a) * outerR * 1.05);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Smooth sliding top & bottom cinema letterbox bars
+    const barH = Math.round(height * 0.072 * intensity);
+    if (barH > 0) {
+      ctx.fillStyle = '#04070D';
+      ctx.fillRect(0, 0, width, barH);
+      ctx.fillRect(0, height - barH, width, barH);
+      ctx.fillStyle = accentSoft;
+      ctx.fillRect(0, barH, width, 2);
+      ctx.fillRect(0, height - barH - 2, width, 2);
+    }
+
+    // Slanted Anime Flip Callout Badge at top-center
+    if (sim.flipSlowMoLabel) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, intensity * 1.3);
+      ctx.translate(cx, barH + Math.max(26, height * 0.085));
+      ctx.transform(1, 0, -0.18, 1, 0, 0);
+      const pillW = Math.min(220, width * 0.42);
+      const pillH = Math.max(30, Math.min(40, height * 0.1));
+      ctx.fillStyle = 'rgba(7, 13, 25, 0.88)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, intensity * 1.3);
+      ctx.fillStyle = accent;
+      ctx.font = `900 ${Math.round(Math.max(15, Math.min(22, height * 0.055)))}px "Cairo", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`⚡ ${sim.flipSlowMoLabel}`, cx, barH + Math.max(26, height * 0.085));
+      ctx.restore();
+    }
+
+    ctx.restore();
   }
 
   private drawSkyAndClouds(
@@ -2835,10 +2924,10 @@ export class GameRenderer {
       ctx.fillStyle = '#FACC15';
       ctx.fillRect(-13, -2, 26, 9.5);
       ctx.fillStyle = '#7F1D1D';
-      ctx.font = '800 9.5px "Barlow Condensed", sans-serif';
+      ctx.font = '800 9.5px "Cairo", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('FUEL', 0, 3.2);
+      ctx.fillText('وقود', 0, 3.2);
 
       // Glossy specular highlight strip
       ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';

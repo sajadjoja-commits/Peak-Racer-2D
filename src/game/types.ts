@@ -1,4 +1,10 @@
-export type GamePhase = 'title' | 'playing' | 'paused' | 'crashing' | 'gameover';
+export type GamePhase =
+  | 'title'
+  | 'playing'
+  | 'paused'
+  | 'crashing'
+  | 'victory_cutscene'
+  | 'gameover';
 
 export type BiomeId =
   | 'highlands'

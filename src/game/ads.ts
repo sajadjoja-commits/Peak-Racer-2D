@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { hasRemoveAds } from './purchases';
 
 export const UNITY_ADS_CONFIG = {
@@ -19,6 +20,7 @@ export interface AdShowResult {
   rewarded: boolean;
   mode: 'native' | 'mock' | 'skipped';
   placementId: string;
+  error?: string;
 }
 
 export interface MockAdOverlayState {
@@ -36,16 +38,22 @@ interface NativeUnityAdsPlugin {
   initialize?: (options: {
     gameId: string;
     testMode: boolean;
-  }) => Promise<unknown> | void;
-  load?: (options: { placementId: string }) => Promise<unknown> | void;
+  }) => Promise<{ initialized?: boolean }> | void;
+  load?: (options: { placementId: string }) => Promise<{ loaded?: boolean }> | void;
   loadAd?: (options: { placementId: string }) => Promise<unknown> | void;
-  show?: (options: { placementId: string }) => Promise<{ rewarded?: boolean; state?: string } | void> | void;
-  showAd?: (options: { placementId: string }) => Promise<{ rewarded?: boolean; state?: string } | void> | void;
+  show?: (options: {
+    placementId: string;
+  }) => Promise<{ shown?: boolean; rewarded?: boolean; state?: string } | void> | void;
+  showAd?: (options: {
+    placementId: string;
+  }) => Promise<{ shown?: boolean; rewarded?: boolean; state?: string } | void> | void;
+  getStatus?: () => Promise<{ initialized?: boolean; supported?: boolean; version?: string }>;
 }
 
 interface CapacitorBridgeWindow extends Window {
   Capacitor?: {
     isNativePlatform?: () => boolean;
+    isPluginAvailable?: (name: string) => boolean;
     getPlatform?: () => string;
     Plugins?: {
       UnityAds?: NativeUnityAdsPlugin;
@@ -58,6 +66,14 @@ interface CapacitorBridgeWindow extends Window {
 const FREE_GEM_COOLDOWN_KEY = 'peak_racer_free_gem_ad_ts_v1';
 const RUN_COUNTER_KEY = 'peak_racer_ad_run_count_v1';
 
+// Official Capacitor 8 plugin proxy (automatically binds to UnityAdsPlugin.java on Android)
+let registeredCapacitorUnityAds: NativeUnityAdsPlugin | null = null;
+try {
+  registeredCapacitorUnityAds = registerPlugin<NativeUnityAdsPlugin>('UnityAds');
+} catch {
+  registeredCapacitorUnityAds = null;
+}
+
 type MockAdListener = (state: MockAdOverlayState | null) => void;
 
 const mockListeners = new Set<MockAdListener>();
@@ -65,6 +81,21 @@ let currentMockAd: MockAdOverlayState | null = null;
 let activeAdPromise: Promise<AdShowResult> | null = null;
 let initializedNative = false;
 let memoryRunCounter = 0;
+let lastAdError: string | null = null;
+
+function formatError(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return 'Unknown Unity Ads error';
+  }
+}
+
+export function getLastAdError(): string | null {
+  return lastAdError;
+}
 
 /** Pure helper: returns true strictly on every Nth finished run or crash (default: 3), unless remove_ads is owned. */
 export function shouldTriggerInterstitial(
@@ -94,23 +125,42 @@ export function formatCooldownSeconds(remainingMs: number): string {
   return `${secs}s`;
 }
 
-function getNativeUnityAdsPlugin(): NativeUnityAdsPlugin | null {
-  if (typeof window === 'undefined') return null;
+export function isNativeAndroidRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (Capacitor?.isNativePlatform?.()) return true;
+  } catch {
+    // Fallback to global bridge detection
+  }
   const win = window as CapacitorBridgeWindow;
-  const isNative = Boolean(win.Capacitor?.isNativePlatform?.());
-  if (!isNative) return null;
-  return (
+  return Boolean(win.Capacitor?.isNativePlatform?.());
+}
+
+function getNativeUnityAdsPlugin(): NativeUnityAdsPlugin | null {
+  if (!isNativeAndroidRuntime()) return null;
+
+  try {
+    if (Capacitor?.isPluginAvailable?.('UnityAds') && registeredCapacitorUnityAds) {
+      return registeredCapacitorUnityAds;
+    }
+  } catch {
+    // Fallback to window.Capacitor.Plugins
+  }
+
+  const win = window as CapacitorBridgeWindow;
+  const fallback =
     win.Capacitor?.Plugins?.UnityAds ??
     win.Capacitor?.Plugins?.CapacitorUnityAds ??
     win.UnityAds ??
-    null
-  );
-}
+    registeredCapacitorUnityAds ??
+    null;
 
-export function isNativeAndroidRuntime(): boolean {
-  if (typeof window === 'undefined') return false;
-  const win = window as CapacitorBridgeWindow;
-  return Boolean(win.Capacitor?.isNativePlatform?.());
+  if (!fallback) {
+    console.warn(
+      '[UnityAds] Running on native Android runtime, but UnityAds Capacitor plugin is not registered.'
+    );
+  }
+  return fallback;
 }
 
 export function getLastFreeGemAdClaimTime(): number {
@@ -170,7 +220,7 @@ export function isAdOverlayActive(): boolean {
 
 /**
  * Safely initializes Unity Ads on Capacitor Android runtime and preloads placements.
- * No-ops gracefully in web browsers.
+ * Logs explicit diagnostic errors if initialization or preload fails.
  */
 export async function initializeUnityAds(): Promise<void> {
   if (initializedNative) return;
@@ -183,14 +233,26 @@ export async function initializeUnityAds(): Promise<void> {
       testMode: UNITY_ADS_CONFIG.testMode,
     });
     initializedNative = true;
+    lastAdError = null;
 
     const loadFn = plugin.load ?? plugin.loadAd;
-    await Promise.allSettled([
+    const preloadResults = await Promise.allSettled([
       Promise.resolve(loadFn?.call(plugin, { placementId: UNITY_ADS_CONFIG.placements.rewarded })),
-      Promise.resolve(loadFn?.call(plugin, { placementId: UNITY_ADS_CONFIG.placements.interstitial })),
+      Promise.resolve(
+        loadFn?.call(plugin, { placementId: UNITY_ADS_CONFIG.placements.interstitial })
+      ),
     ]);
-  } catch {
-    // Never crash game boot if native ad SDK fails to initialize
+    for (const res of preloadResults) {
+      if (res.status === 'rejected') {
+        const msg = formatError(res.reason);
+        lastAdError = msg;
+        console.warn('[UnityAds] Placement preload failed:', msg);
+      }
+    }
+  } catch (err) {
+    const msg = formatError(err);
+    lastAdError = msg;
+    console.error('[UnityAds] Initialization failed:', msg);
   }
 }
 
@@ -207,7 +269,12 @@ async function runNativePlacement(
     }
     const loadFn = plugin.load ?? plugin.loadAd;
     const showFn = plugin.show ?? plugin.showAd;
-    if (!showFn) return null;
+    if (!showFn) {
+      const msg = 'UnityAds native plugin is missing show() method';
+      lastAdError = msg;
+      console.error('[UnityAds]', msg);
+      return { shown: false, rewarded: false, mode: 'native', placementId, error: msg };
+    }
 
     if (loadFn) {
       await loadFn.call(plugin, { placementId });
@@ -222,9 +289,13 @@ async function runNativePlacement(
             : true
         : false;
 
+    lastAdError = null;
+
     // Preload next placement quietly in the background
     if (loadFn) {
-      Promise.resolve(loadFn.call(plugin, { placementId })).catch(() => {});
+      Promise.resolve(loadFn.call(plugin, { placementId })).catch((preloadErr) => {
+        console.warn('[UnityAds] Background preload failed for', placementId, formatError(preloadErr));
+      });
     }
 
     return {
@@ -233,12 +304,16 @@ async function runNativePlacement(
       mode: 'native',
       placementId,
     };
-  } catch {
+  } catch (err) {
+    const msg = formatError(err);
+    lastAdError = msg;
+    console.error(`[UnityAds] Failed to load/show ${kind} (${placementId}):`, msg);
     return {
       shown: false,
       rewarded: false,
-      mode: 'skipped',
+      mode: 'native',
       placementId,
+      error: msg,
     };
   }
 }
@@ -261,8 +336,7 @@ function runMockAdOverlay(
       startedAt: Date.now(),
     });
 
-    const timer =
-      typeof window !== 'undefined' ? window.setTimeout : setTimeout;
+    const timer = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
     timer(() => {
       emitMockAdState(null);
       resolve({
@@ -277,7 +351,7 @@ function runMockAdOverlay(
 
 /**
  * Loads and shows the Rewarded Video placement (`BP_Rewarded_Android`).
- * Uses Unity Ads native bridge on Capacitor Android, or a 2-second mock overlay on web preview.
+ * Uses native UnityAdsPlugin on Capacitor Android, or a 2-second mock preview on web browsers.
  */
 export function showRewardedAd(label = 'جاري عرض إعلان المكافأة...'): Promise<AdShowResult> {
   const placementId = UNITY_ADS_CONFIG.placements.rewarded;
@@ -289,6 +363,10 @@ export function showRewardedAd(label = 'جاري عرض إعلان المكاف�
     if (isNativeAndroidRuntime()) {
       const nativeRes = await runNativePlacement('rewarded', placementId);
       if (nativeRes) return nativeRes;
+      const msg = 'UnityAds native plugin unavailable on Android runtime';
+      lastAdError = msg;
+      console.error('[UnityAds]', msg);
+      return { shown: false, rewarded: false, mode: 'skipped', placementId, error: msg };
     }
     return runMockAdOverlay('rewarded', placementId, label);
   })();
@@ -316,6 +394,10 @@ export function showInterstitialAd(): Promise<AdShowResult> {
     if (isNativeAndroidRuntime()) {
       const nativeRes = await runNativePlacement('interstitial', placementId);
       if (nativeRes) return nativeRes;
+      const msg = 'UnityAds native plugin unavailable on Android runtime';
+      lastAdError = msg;
+      console.error('[UnityAds]', msg);
+      return { shown: false, rewarded: false, mode: 'skipped', placementId, error: msg };
     }
     return runMockAdOverlay('interstitial', placementId, 'فاصل إعلاني قصير');
   })();

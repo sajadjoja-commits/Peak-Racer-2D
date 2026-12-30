@@ -127,7 +127,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           <div className="carbon-hud flex items-center gap-2.5 rounded-xl border border-amber-400/40 px-3 py-1.5">
             <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-amber-300/80 bg-[#09111b]">
               <img
-                src="./assets/aistudio/1798387405579_1d49508f.jpg"
+                src="./assets/cover-art.jpg"
                 alt="شعار قمة السرعة"
                 className="h-full w-full scale-110 object-cover object-center"
               />

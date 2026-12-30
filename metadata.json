@@ -1,6 +1,5 @@
 {
-  "name": "Ridgeline Drive",
-  "description": "A stylized 2D physics-based hill climbing racing game with spring-damper suspension, stunts, upgrades, gadgets, and procedural Web Audio.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "Peak Racer 2D - قمة السرعة",
+  "description": "لعبة سباق وتسلّق قمم ثنائية الأبعاد بنظام تعليق فيزيائي واقعي، 7 عوالم عربية وعالمية، ترقيات ومركبات احترافية، وكاميرا سينمائية.",
+  "requestFramePermissions": []
 }

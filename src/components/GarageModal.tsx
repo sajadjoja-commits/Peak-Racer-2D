@@ -199,14 +199,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           aria-hidden="true"
         />
         {/* Top Bar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/80 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <h2 className="font-display text-xl font-black text-white sm:text-2xl lg:text-3xl">
-              الكراج
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-white/10 bg-[#0A1019]/85 px-3 py-2 sm:gap-2 sm:px-5 sm:py-3">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+            <h2 className="anime-skew rounded-lg border border-sky-400/50 bg-sky-500/18 px-2.5 py-0.5 font-display text-base font-black text-white sm:text-xl lg:text-2xl">
+              <span className="anime-unskew block">الكراج</span>
             </h2>
             {/* Coins Balance */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-1 text-sm font-black text-amber-300">
-              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+            <div className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-xs font-black text-amber-300 sm:gap-1.5 sm:px-3 sm:py-1 sm:text-sm">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" fill="#D97706" />
                 <circle cx="12" cy="12" r="7.5" fill="#FACC15" />
               </svg>
@@ -215,8 +215,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               </span>
             </div>
             {/* Rare Gems Balance + Quick Shop (+) Button */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/12 py-1 pl-1.5 pr-3 text-sm font-black text-cyan-300">
-              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+            <div className="flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/12 py-0.5 pl-1 pr-2 text-xs font-black text-cyan-300 sm:gap-1.5 sm:py-1 sm:pl-1.5 sm:pr-3 sm:text-sm">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
                 <polygon points="12,2 21,9.5 12,22 3,9.5" fill="#06B6D4" />
                 <polygon points="12,2 17,9.5 12,22 7,9.5" fill="#67E8F9" opacity="0.88" />
               </svg>
@@ -229,7 +229,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 onClick={() => onOpenShop('gems')}
                 aria-label="شراء جواهر من المتجر"
                 title="شراء جواهر"
-                className="mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-cyan-400 to-sky-500 text-sm font-black leading-none text-slate-950 transition-all hover:brightness-110 active:scale-95"
+                className="mr-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-cyan-400 to-sky-500 text-xs font-black leading-none text-slate-950 transition-all hover:brightness-110 active:scale-95 sm:h-6 sm:w-6 sm:text-sm"
               >
                 +
               </button>
@@ -239,7 +239,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               type="button"
               data-testid="garage-open-shop-btn"
               onClick={() => onOpenShop('gems')}
-              className="flex min-h-[34px] items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/16 px-2.5 py-1 text-xs font-black text-amber-200 transition-all hover:border-amber-300 hover:bg-amber-500/26 active:scale-95"
+              title="المتجر"
+              className="flex h-7 items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/16 px-2 text-[11px] font-black text-amber-200 transition-all hover:border-amber-300 hover:bg-amber-500/26 active:scale-95 sm:h-8 sm:gap-1.5 sm:px-2.5 sm:text-xs"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -252,7 +253,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 7h12l1 13H5L6 7z" />
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 7V6a3 3 0 0 1 6 0v1" />
               </svg>
-              <span className="whitespace-nowrap">المتجر</span>
+              <span className="hidden whitespace-nowrap md:inline">المتجر</span>
             </button>
             {/* Optional Free Gem Rewarded Ad Button */}
             <button
@@ -261,7 +262,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               disabled={adBusy || freeGemCooldownMs > 0}
               onClick={onWatchFreeGemAd}
               title="شاهد إعلاناً للحصول على جوهرة مجانية"
-              className={`flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-black transition-all active:scale-95 ${
+              className={`flex h-7 items-center gap-1 rounded-xl border px-2 text-[11px] font-black transition-all active:scale-95 sm:h-8 sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                 freeGemCooldownMs > 0
                   ? 'cursor-not-allowed border-white/10 bg-slate-800/70 text-slate-400'
                   : 'border-emerald-400/55 bg-emerald-500/18 text-emerald-200 hover:border-emerald-300 hover:bg-emerald-500/28'
@@ -281,82 +282,87 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     {formatCooldownSeconds(freeGemCooldownMs)}
                   </span>
                 ) : (
-                  'جوهرة مجانية'
+                  <>
+                    <span className="hidden lg:inline">جوهرة مجانية</span>
+                    <span className="lg:hidden">+1 جوهرة</span>
+                  </>
                 )}
               </span>
             </button>
           </div>
 
-          {/* Segmented Tab Switcher */}
-          <div
-            className="flex items-center gap-1 rounded-xl border border-white/12 bg-[#080C12] p-1"
-            role="tablist"
-          >
-            {(
-              [
-                ['upgrades', 'الترقيات'],
-                ['vehicles', 'المركبات'],
-                ['gadgets', 'المعدات'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                onClick={() => setTab(id)}
-                className={`min-h-[36px] whitespace-nowrap rounded-lg px-4 py-1.5 text-xs font-black transition-all active:scale-95 sm:text-sm ${
-                  tab === id
-                    ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow'
-                    : 'text-slate-300 hover:bg-white/6 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق الكراج"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-5 w-5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              aria-hidden="true"
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Segmented Tab Switcher */}
+            <div
+              className="flex items-center gap-0.5 rounded-xl border border-white/12 bg-[#080C12] p-0.5 sm:gap-1 sm:p-1"
+              role="tablist"
             >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+              {(
+                [
+                  ['upgrades', 'الترقيات'],
+                  ['vehicles', 'المركبات'],
+                  ['gadgets', 'المعدات'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  onClick={() => setTab(id)}
+                  className={`min-h-[28px] whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-black transition-all active:scale-95 sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
+                    tab === id
+                      ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow'
+                      : 'text-slate-300 hover:bg-white/6 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق الكراج"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95 sm:h-9 sm:w-9"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4.5 w-4.5 sm:h-5 sm:w-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                aria-hidden="true"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Showroom + Tab Body so short landscape screens always have room for cards */}
         <div className="modal-scroll flex-1 overflow-y-auto">
         {/* Glowing Spotlight Turntable Vehicle Showroom Pedestal */}
-        <div className="garage-spotlight-stage relative flex flex-col items-center justify-between gap-3 overflow-hidden border-b border-white/10 px-4 py-3 sm:flex-row sm:gap-4 sm:px-5 sm:py-4">
+        <div className="garage-spotlight-stage relative flex flex-col items-center justify-between gap-2.5 overflow-hidden border-b border-white/10 px-3.5 py-2.5 sm:flex-row sm:gap-4 sm:px-5 sm:py-3.5">
           {/* Top spotlight fixture flare */}
           <div
             className="pointer-events-none absolute left-1/2 top-0 h-1 w-44 -translate-x-1/2 rounded-b-full bg-gradient-to-r from-transparent via-sky-300/80 to-transparent shadow-[0_0_24px_rgba(56,189,248,0.8)]"
             aria-hidden="true"
           />
 
-          <div className="flex flex-col items-center gap-4 sm:flex-row">
+          <div className="flex flex-col items-center gap-3 sm:flex-row">
             {/* Illuminated Turntable Pedestal + Live Vehicle Canvas */}
             <div className="relative flex flex-col items-center">
-              <div className="relative overflow-hidden rounded-2xl border border-sky-400/30 bg-[#080E18]/90 px-2 pb-2 pt-1 shadow-[0_14px_34px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(125,211,252,0.22)]">
+              <div className="relative overflow-hidden rounded-2xl border border-sky-400/30 bg-[#080E18]/90 px-2 pb-1.5 pt-1 shadow-[0_14px_34px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(125,211,252,0.22)]">
                 {/* Volumetric overhead cone glow */}
                 <div
-                  className="pointer-events-none absolute inset-x-4 top-0 h-14 bg-gradient-to-b from-sky-400/20 via-amber-400/8 to-transparent"
+                  className="pointer-events-none absolute inset-x-4 top-0 h-12 bg-gradient-to-b from-sky-400/20 via-amber-400/8 to-transparent"
                   aria-hidden="true"
                 />
                 <canvas
                   ref={previewCanvasRef}
-                  className="relative z-10 h-[102px] w-[224px] shrink-0 sm:h-[114px] sm:w-[258px]"
+                  className="relative z-10 h-[84px] w-[190px] shrink-0 sm:h-[96px] sm:w-[220px] lg:h-[114px] lg:w-[258px]"
                   aria-label={`معاينة ${selectedVehicleCfg.name}`}
                 />
                 {/* Glowing Elliptical Turntable Floor Ring */}

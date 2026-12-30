@@ -55,9 +55,11 @@ export const MockAdOverlay: React.FC = () => {
         />
 
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-black text-amber-300">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
-            Unity Ads · وضع الاختبار
+          <span className="anime-skew inline-flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/18 px-2.5 py-1 text-[11px] font-black text-amber-300">
+            <span className="anime-unskew inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
+              إعلان تجريبي · وضع الاختبار
+            </span>
           </span>
           <span
             className="font-mono-num rounded-lg border border-white/15 bg-slate-900/80 px-2.5 py-1 text-xs font-extrabold text-slate-200"
@@ -87,10 +89,13 @@ export const MockAdOverlay: React.FC = () => {
 
           <div
             className="mt-3 flex flex-wrap items-center justify-center gap-2 font-mono-num text-[11px] text-slate-400"
-            dir="ltr"
           >
-            <span className="rounded bg-white/6 px-2 py-0.5">Game ID: {adState.gameId}</span>
-            <span className="rounded bg-white/6 px-2 py-0.5">{adState.placementId}</span>
+            <span className="rounded bg-white/6 px-2 py-0.5">
+              معرّف اللعبة: <span dir="ltr">{adState.gameId}</span>
+            </span>
+            <span className="rounded bg-white/6 px-2 py-0.5" dir="ltr">
+              {adState.placementId}
+            </span>
           </div>
         </div>
 

@@ -312,7 +312,7 @@ export async function initializeBilling(): Promise<void> {
 /**
  * Executes a purchase for a Google Play Console product ID.
  * - On Capacitor Android: invokes RevenueCat (`Purchases`) or Google Play Billing bridge.
- * - On Web / AI Studio preview: simulates a 1-second mock billing flow for immediate testing.
+ * - On Web browser preview: simulates a 1-second sandbox billing flow for local testing.
  */
 export function purchaseProduct(productId: PurchaseProductId): Promise<PurchaseResult> {
   const product = STORE_PRODUCTS[productId];
@@ -390,7 +390,7 @@ export function purchaseProduct(productId: PurchaseProductId): Promise<PurchaseR
       }
     }
 
-    // Web / AI Studio Preview: crisp 1-second mock billing flow
+    // Web browser sandbox: crisp 1-second simulated billing flow
     await new Promise<void>((resolve) => {
       const timer = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
       timer(resolve, BILLING_CONFIG.mockPurchaseDurationMs);

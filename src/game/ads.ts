@@ -82,6 +82,7 @@ let activeAdPromise: Promise<AdShowResult> | null = null;
 let initializedNative = false;
 let memoryRunCounter = 0;
 let lastAdError: string | null = null;
+const loadedNativePlacements = new Set<string>();
 
 function formatError(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -95,6 +96,16 @@ function formatError(err: unknown): string {
 
 export function getLastAdError(): string | null {
   return lastAdError;
+}
+
+/** Formats a clear user-facing Arabic error message, appending the exact Unity diagnostic code while in Test Mode. */
+export function formatAdDiagnosticToast(error?: string): string {
+  const base = 'تعذّر عرض الإعلان حالياً';
+  if (!error) return `${base}، تحقق من الاتصال وحاول مجدداً.`;
+  if (!UNITY_ADS_CONFIG.testMode) return `${base}، حاول مرة أخرى بعد قليل.`;
+  const clean = error.replace(/\s+/g, ' ').trim();
+  const shortDetail = clean.length > 90 ? `${clean.slice(0, 87)}...` : clean;
+  return `${base} [${shortDetail}]`;
 }
 
 /** Pure helper: returns true strictly on every Nth finished run or crash (default: 3), unless remove_ads is owned. */
@@ -236,12 +247,16 @@ export async function initializeUnityAds(): Promise<void> {
     lastAdError = null;
 
     const loadFn = plugin.load ?? plugin.loadAd;
-    const preloadResults = await Promise.allSettled([
-      Promise.resolve(loadFn?.call(plugin, { placementId: UNITY_ADS_CONFIG.placements.rewarded })),
-      Promise.resolve(
-        loadFn?.call(plugin, { placementId: UNITY_ADS_CONFIG.placements.interstitial })
-      ),
-    ]);
+    const placements = [
+      UNITY_ADS_CONFIG.placements.rewarded,
+      UNITY_ADS_CONFIG.placements.interstitial,
+    ];
+    const preloadResults = await Promise.allSettled(
+      placements.map(async (placementId) => {
+        await Promise.resolve(loadFn?.call(plugin, { placementId }));
+        loadedNativePlacements.add(placementId);
+      })
+    );
     for (const res of preloadResults) {
       if (res.status === 'rejected') {
         const msg = formatError(res.reason);
@@ -266,6 +281,9 @@ async function runNativePlacement(
   try {
     if (!initializedNative) {
       await initializeUnityAds();
+      if (!initializedNative && lastAdError) {
+        return { shown: false, rewarded: false, mode: 'native', placementId, error: lastAdError };
+      }
     }
     const loadFn = plugin.load ?? plugin.loadAd;
     const showFn = plugin.show ?? plugin.showAd;
@@ -276,9 +294,12 @@ async function runNativePlacement(
       return { shown: false, rewarded: false, mode: 'native', placementId, error: msg };
     }
 
-    if (loadFn) {
+    if (loadFn && !loadedNativePlacements.has(placementId)) {
       await loadFn.call(plugin, { placementId });
+      loadedNativePlacements.add(placementId);
     }
+
+    loadedNativePlacements.delete(placementId);
     const res = await showFn.call(plugin, { placementId });
     const rewarded =
       kind === 'rewarded'
@@ -293,9 +314,13 @@ async function runNativePlacement(
 
     // Preload next placement quietly in the background
     if (loadFn) {
-      Promise.resolve(loadFn.call(plugin, { placementId })).catch((preloadErr) => {
-        console.warn('[UnityAds] Background preload failed for', placementId, formatError(preloadErr));
-      });
+      Promise.resolve(loadFn.call(plugin, { placementId }))
+        .then(() => {
+          loadedNativePlacements.add(placementId);
+        })
+        .catch((preloadErr) => {
+          console.warn('[UnityAds] Background preload failed for', placementId, formatError(preloadErr));
+        });
     }
 
     return {
@@ -305,6 +330,7 @@ async function runNativePlacement(
       placementId,
     };
   } catch (err) {
+    loadedNativePlacements.delete(placementId);
     const msg = formatError(err);
     lastAdError = msg;
     console.error(`[UnityAds] Failed to load/show ${kind} (${placementId}):`, msg);

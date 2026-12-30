@@ -942,7 +942,7 @@ export class GameSimulation {
       finishedCrashSlowMo: this.body.crashed && this.crashSlowMoTimer >= 1.15,
       outOfFuelEnded,
       timeExpiredEnded,
-      finishedVictory: this.victoryReached && this.victoryCelebrationTimer >= 0.55,
+      finishedVictory: this.victoryReached && this.victoryCelebrationTimer >= 1.2,
     };
   }
 

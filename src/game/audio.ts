@@ -571,45 +571,6 @@ export class SoundEngine {
     });
   }
 
-  playFireworkBurst(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
-    const now = this.ctx.currentTime;
-
-    // Warm distant firework boom
-    const boom = this.ctx.createOscillator();
-    const boomGain = this.ctx.createGain();
-    boom.type = 'sine';
-    boom.frequency.setValueAtTime(118, now);
-    boom.frequency.exponentialRampToValueAtTime(34, now + 0.22);
-    boomGain.gain.setValueAtTime(0.18, now);
-    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-    boom.connect(boomGain);
-    boomGain.connect(this.masterGain);
-    boom.start(now);
-    boom.stop(now + 0.26);
-
-    // Filtered crackle tail
-    const len = Math.floor(this.ctx.sampleRate * 0.24);
-    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const ch = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.36));
-    }
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 1850;
-    filter.Q.value = 0.9;
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.11, now);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    src.connect(filter);
-    filter.connect(ng);
-    ng.connect(this.masterGain);
-    src.start(now);
-  }
-
   playCrash(): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;

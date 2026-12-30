@@ -3,7 +3,6 @@ export type GamePhase =
   | 'playing'
   | 'paused'
   | 'crashing'
-  | 'victory_cutscene'
   | 'gameover';
 
 export type BiomeId =

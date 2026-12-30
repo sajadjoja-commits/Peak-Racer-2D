@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatAdDiagnosticToast,
   formatCooldownSeconds,
   getFreeGemCooldownRemainingMs,
   getLastAdError,
@@ -15,6 +16,10 @@ test('Unity Ads config uses exact Android Game ID, placements, and Test Mode', (
   assert.equal(UNITY_ADS_CONFIG.testMode, true);
   assert.equal(UNITY_ADS_CONFIG.interstitialEveryRuns, 3);
   assert.equal(getLastAdError(), null);
+  assert.ok(
+    formatAdDiagnosticToast('INVALID_ARGUMENT (BP_Rewarded_Android)').includes('INVALID_ARGUMENT'),
+    'diagnostic toast should surface exact Unity Ads error in Test Mode'
+  );
 });
 
 test('interstitial trigger fires strictly on every 3rd finished run or crash and skips when remove_ads is owned', () => {

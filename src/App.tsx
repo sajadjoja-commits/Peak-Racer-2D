@@ -10,6 +10,7 @@ import { StageSelectModal } from './components/StageSelectModal';
 import { GameOverModal, PauseModal } from './components/StatusModals';
 import { TitleOverlay } from './components/TitleOverlay';
 import {
+  formatAdDiagnosticToast,
   getFreeGemCooldownRemainingMs,
   getLastFreeGemAdClaimTime,
   initializeUnityAds,
@@ -46,7 +47,6 @@ import {
   VEHICLES,
 } from './game/progression';
 import { GameRenderer } from './game/renderer';
-import { renderVictoryCutscene, VICTORY_CUTSCENE_DURATION } from './game/victoryCinematic';
 import type {
   BiomeId,
   CameraViewMode,
@@ -107,26 +107,10 @@ function createInitialHud(save: SaveData): HudSnapshot {
 }
 
 export default function App() {
-  const [save, setSave] = useState<SaveData>(() => {
-    const loaded = loadSaveData();
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('preview') === 'victory') {
-        const biomeParam = params.get('biome') as BiomeId | null;
-        const vehicleParam = params.get('vehicle') as VehicleId | null;
-        return {
-          ...loaded,
-          selectedBiome: biomeParam && biomeParam in BIOMES ? biomeParam : loaded.selectedBiome,
-          selectedVehicle: vehicleParam && vehicleParam in VEHICLES ? vehicleParam : loaded.selectedVehicle,
-        };
-      }
-    }
-    return loaded;
-  });
+  const [save, setSave] = useState<SaveData>(() => loadSaveData());
   const [phase, setPhase] = useState<GamePhase>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('preview') === 'victory') return 'victory_cutscene';
       if (params.get('autostart') === '1') return 'playing';
     }
     return 'title';
@@ -134,11 +118,7 @@ export default function App() {
   const [bootLoading, setBootLoading] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      if (
-        params.get('autostart') === '1' ||
-        params.get('skipboot') === '1' ||
-        params.get('preview') === 'victory'
-      ) {
+      if (params.get('autostart') === '1' || params.get('skipboot') === '1') {
         return false;
       }
     }
@@ -190,8 +170,6 @@ export default function App() {
   // Track already-banked run earnings so Mid-Stage Revive never double-counts coins or gems
   const bankedRunCoinsRef = useRef<number>(0);
   const bankedRunGemsRef = useRef<number>(0);
-  const victoryCutsceneTimerRef = useRef<number>(0);
-  const victoryFireworkBeatRef = useRef<number>(0);
 
   const keyInputRef = useRef<InputState>({ gas: false, brake: false, nitro: false });
   const touchInputRef = useRef<InputState>({ gas: false, brake: false, nitro: false });
@@ -208,8 +186,7 @@ export default function App() {
 
   // Mirror state machine to document.body.dataset.state
   useEffect(() => {
-    const mapped =
-      phase === 'crashing' || phase === 'victory_cutscene' ? 'playing' : phase;
+    const mapped = phase === 'crashing' ? 'playing' : phase;
     document.body.dataset.state = mapped;
   }, [phase]);
 
@@ -310,8 +287,6 @@ export default function App() {
     simRef.current = sim;
     bankedRunCoinsRef.current = 0;
     bankedRunGemsRef.current = 0;
-    victoryCutsceneTimerRef.current = 0;
-    victoryFireworkBeatRef.current = 0;
     stuntBannerRef.current = null;
     setHud(createInitialHud(currentSave));
   }, []);
@@ -411,12 +386,6 @@ export default function App() {
     [clearInputs]
   );
 
-  const handleSkipVictoryCutscene = useCallback(() => {
-    if (phaseRef.current !== 'victory_cutscene') return;
-    soundRef.current?.playUiClick();
-    finalizeGameOver('victory');
-  }, [finalizeGameOver]);
-
   const startRun = useCallback(
     (overrideSave?: SaveData, playLaunchFanfare = false) => {
       soundRef.current?.unlock();
@@ -424,8 +393,6 @@ export default function App() {
         document.activeElement.blur();
       }
       clearInputs();
-      victoryCutsceneTimerRef.current = 0;
-      victoryFireworkBeatRef.current = 0;
       setGarageOpen(false);
       setShopOpen(false);
       setStagesOpen(false);
@@ -518,7 +485,7 @@ export default function App() {
       const res = await showRewardedAd('شاهد إعلان للإنعاش (+1 جوهرة / إكمال السباق)');
       if (!res.rewarded || !simRef.current) {
         if (!res.shown && res.error) {
-          showShopToast('تعذّر تحميل الإعلان حالياً، تحقق من الاتصال وحاول مجدداً.');
+          showShopToast(formatAdDiagnosticToast(res.error));
         }
         return;
       }
@@ -577,7 +544,7 @@ export default function App() {
       const res = await showRewardedAd('مضاعفة العملات ×2');
       if (!res.rewarded) {
         if (!res.shown && res.error) {
-          showShopToast('تعذّر تحميل الإعلان حالياً، حاول بعد قليل.');
+          showShopToast(formatAdDiagnosticToast(res.error));
         }
         return;
       }
@@ -602,7 +569,7 @@ export default function App() {
       const res = await showRewardedAd('جوهرة مجانية (+1 جوهرة)');
       if (!res.rewarded) {
         if (!res.shown && res.error) {
-          showShopToast('تعذّر تحميل الإعلان حالياً، تحقق من الإنترنت وحاول مجدداً.');
+          showShopToast(formatAdDiagnosticToast(res.error));
         }
         return;
       }
@@ -1009,13 +976,6 @@ export default function App() {
         return;
       }
 
-      if (phaseRef.current === 'victory_cutscene' && !anyModalOpenRef.current) {
-        if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') {
-          handleSkipVictoryCutscene();
-        }
-        return;
-      }
-
       if (phaseRef.current === 'gameover' && !anyModalOpenRef.current) {
         if (e.code === 'Enter' || e.code === 'Space') {
           startRun();
@@ -1099,7 +1059,6 @@ export default function App() {
     clearInputs,
     enterRaceWithLoading,
     handlePause,
-    handleSkipVictoryCutscene,
     handleToggleCameraMode,
     handleToggleMute,
     startRun,
@@ -1286,19 +1245,6 @@ export default function App() {
       }
     };
 
-    const previewParams =
-      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-    const isVictoryPreview = previewParams?.get('preview') === 'victory';
-    const previewFrozen = isVictoryPreview && previewParams?.get('freeze') === '1';
-    const previewProgressRaw = previewParams?.get('p');
-    const previewFixedProgress =
-      previewProgressRaw !== null && !Number.isNaN(Number(previewProgressRaw))
-        ? Math.max(0, Math.min(1, Number(previewProgressRaw)))
-        : null;
-    if (isVictoryPreview && previewFixedProgress !== null) {
-      victoryCutsceneTimerRef.current = previewFixedProgress * VICTORY_CUTSCENE_DURATION;
-    }
-
     const tick = (now: number) => {
       if (document.hidden) {
         scheduleNext(true);
@@ -1318,60 +1264,13 @@ export default function App() {
         loadingActiveRef.current ||
         anyModalOpenRef.current ||
         currentPhase === 'paused' ||
-        currentPhase === 'gameover' ||
-        (currentPhase === 'victory_cutscene' && previewFrozen);
+        currentPhase === 'gameover';
 
       if (sim && renderer) {
-        let renderedCutsceneFrame = false;
-
         if (currentPhase === 'title' && !anyModalOpenRef.current && !loadingActiveRef.current) {
           needsStaticRender = true;
           sim.stepIdle(dt);
           sound?.updateEngine(0.14, 0, false, false, sim.vehicleId, 0, false, 0);
-        } else if (
-          currentPhase === 'victory_cutscene' &&
-          !anyModalOpenRef.current &&
-          !loadingActiveRef.current
-        ) {
-          sound?.silenceLoops();
-          if (!previewFrozen) {
-            victoryCutsceneTimerRef.current += dt;
-            needsStaticRender = true;
-          }
-          const progress =
-            previewFrozen && previewFixedProgress !== null
-              ? previewFixedProgress
-              : Math.min(1, victoryCutsceneTimerRef.current / VICTORY_CUTSCENE_DURATION);
-          const activeSettings = saveRef.current.settings;
-
-          // Subtle celebratory firework audio pops synced to visual bursts
-          if (!previewFrozen) {
-            const fireworkBeats = [0.16, 0.44, 0.72];
-            const nextBeat = victoryFireworkBeatRef.current;
-            if (nextBeat < fireworkBeats.length && progress >= fireworkBeats[nextBeat]) {
-              victoryFireworkBeatRef.current = nextBeat + 1;
-              sound?.playFireworkBurst();
-            }
-          }
-
-          if (!previewFrozen || needsStaticRender) {
-            renderVictoryCutscene(
-              ctx,
-              sim,
-              viewW,
-              viewH,
-              progress,
-              sim.elapsedTime + progress * VICTORY_CUTSCENE_DURATION,
-              activeSettings.graphicsQuality
-            );
-            if (previewFrozen) needsStaticRender = false;
-          }
-          renderedCutsceneFrame = true;
-
-          if (!previewFrozen && victoryCutsceneTimerRef.current >= VICTORY_CUTSCENE_DURATION) {
-            victoryFireworkBeatRef.current = 0;
-            finalizeGameOver('victory');
-          }
         } else if (
           (currentPhase === 'playing' || currentPhase === 'crashing') &&
           !anyModalOpenRef.current &&
@@ -1453,12 +1352,7 @@ export default function App() {
           }
 
           if (result.finishedVictory) {
-            victoryCutsceneTimerRef.current = 0;
-            victoryFireworkBeatRef.current = 0;
-            clearInputs();
-            sound?.silenceLoops();
-            phaseRef.current = 'victory_cutscene';
-            setPhase('victory_cutscene');
+            finalizeGameOver('victory');
           } else if (result.finishedCrashSlowMo) {
             finalizeGameOver('flipped');
           } else if (result.timeExpiredEnded) {
@@ -1470,7 +1364,7 @@ export default function App() {
           sound?.silenceLoops();
         }
 
-        if (!renderedCutsceneFrame && (!isStaticModal || needsStaticRender)) {
+        if (!isStaticModal || needsStaticRender) {
           const effectiveCam: CameraViewMode =
             currentPhase === 'title' ? 'side' : cameraModeRef.current;
           const activeSettings = saveRef.current.settings;
@@ -1497,7 +1391,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       soundRef.current?.dispose();
     };
-  }, [buildSimulation, clearInputs, finalizeGameOver]);
+  }, [buildSimulation, finalizeGameOver]);
 
   return (
     <main
@@ -1564,26 +1458,6 @@ export default function App() {
           onPause={handlePause}
           onRestart={() => startRun()}
         />
-      )}
-
-      {/* 3D Finish-Line Victory Cutscene Skip Button */}
-      {phase === 'victory_cutscene' && !loadingActive && (
-        <div
-          dir="rtl"
-          className="pointer-events-none fixed inset-0 z-30 flex items-start justify-end p-3 sm:p-4"
-        >
-          <button
-            type="button"
-            data-testid="skip-cutscene-btn"
-            onClick={handleSkipVictoryCutscene}
-            className="anime-skew pointer-events-auto flex items-center gap-1.5 rounded-lg border-2 border-amber-300/80 bg-[#080e1c]/85 px-3.5 py-1.5 text-xs font-black text-amber-200 shadow-[3px_3px_0_rgba(2,6,23,0.92)] backdrop-blur-md transition-transform active:scale-95 hover:bg-amber-400/20"
-          >
-            <span className="anime-unskew flex items-center gap-1.5">
-              <span>تخطي</span>
-              <span aria-hidden="true" className="text-[11px]">⏭</span>
-            </span>
-          </button>
-        </div>
       )}
 
       {/* Pause Modal */}
@@ -1702,12 +1576,12 @@ export default function App() {
           role="status"
           aria-live="polite"
           data-testid="shop-toast"
-          className="racing-modal-enter pointer-events-none fixed left-1/2 top-5 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-emerald-400/65 bg-[#09121B]/95 px-5 py-3 text-sm font-black text-emerald-200 shadow-[0_12px_36px_rgba(16,185,129,0.35)] backdrop-blur-md"
+          className="racing-modal-enter pointer-events-none fixed left-1/2 top-4 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-emerald-400/65 bg-[#09121B]/95 px-4 py-2.5 text-xs font-black text-emerald-200 shadow-[0_12px_36px_rgba(16,185,129,0.35)] backdrop-blur-md sm:text-sm"
         >
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-xs font-black text-slate-950">
             ✓
           </span>
-          <span className="whitespace-nowrap">{shopToast.message}</span>
+          <span className="leading-snug">{shopToast.message}</span>
         </div>
       )}
 

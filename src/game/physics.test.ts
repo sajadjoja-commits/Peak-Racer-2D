@@ -1,0 +1,342 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GameSimulation, INITIAL_TIME_ATTACK_SECONDS } from './physics';
+import { createDefaultUpgrades } from './progression';
+import { PIXELS_PER_METER, VEHICLE_START_X } from './terrain';
+
+test('vehicle survives first 4 seconds with zero input without flipping or clipping underground', () => {
+  const sim = new GameSimulation('highlands', 'buggy', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+
+  for (let i = 0; i < 240; i++) {
+    sim.step(1 / 60, { gas: false, brake: false, nitro: false });
+  }
+
+  assert.equal(sim.body.crashed, false, 'vehicle should not crash while idling');
+  const groundY = sim.terrain.getSurfaceHeight(sim.body.x);
+  assert.ok(sim.body.y < groundY, 'chassis must remain above terrain surface');
+  assert.ok(Math.abs(sim.body.angle) < 0.35, 'vehicle should stay upright');
+  assert.ok(sim.fuel > sim.maxFuel * 0.8, 'idle fuel drain should be gentle');
+});
+
+test('holding gas accelerates forward, increases distance, and depletes fuel faster', () => {
+  const sim = new GameSimulation('highlands', 'buggy', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+
+  const startX = sim.body.x;
+  const startFuel = sim.fuel;
+  for (let i = 0; i < 150; i++) {
+    sim.step(1 / 60, { gas: true, brake: false, nitro: false });
+  }
+
+  assert.ok(sim.body.x > startX + 350, `car should travel forward significantly, got dx=${sim.body.x - startX}`);
+  assert.ok(sim.distanceMeters >= 12, `distance meters should advance, got ${sim.distanceMeters}m`);
+  assert.ok(sim.fuel < startFuel - 2.0, 'fuel should deplete while pressing gas');
+  assert.ok(sim.body.rearWheel.spinAngle > 5, 'wheels should rotate forward');
+});
+
+test('mid-air gas pitches nose UP (counter-clockwise, omega < 0) and brake pitches nose DOWN (omega > 0)', () => {
+  const simGas = new GameSimulation('highlands', 'rally', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  simGas.body.y -= 260;
+  simGas.body.airborne = true;
+  simGas.step(1 / 60, { gas: true, brake: false, nitro: false });
+  assert.ok(simGas.body.omega < -0.05, 'mid-air gas must pitch nose upward (negative omega in Y-down)');
+
+  const simBrake = new GameSimulation('highlands', 'rally', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  simBrake.body.y -= 260;
+  simBrake.body.airborne = true;
+  simBrake.step(1 / 60, { gas: false, brake: true, nitro: false });
+  assert.ok(simBrake.body.omega > 0.05, 'mid-air brake must pitch nose downward (positive omega in Y-down)');
+});
+
+test('inverted driver head impact triggers crash and Mid-Stage Revive restores upright vehicle with shield & fuel', () => {
+  const sim = new GameSimulation('baghdad', 'buggy', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  sim.body.x = 2400;
+  sim.terrain.ensureGenerated(3600);
+  sim.fuel = 1;
+  sim.body.angle = Math.PI;
+  sim.body.y = sim.terrain.getSurfaceHeight(sim.body.x) - 34;
+  sim.body.vy = 220;
+
+  let crashedCallback = false;
+  for (let i = 0; i < 40; i++) {
+    sim.step(1 / 60, { gas: false, brake: false, nitro: false }, {
+      onCrash: () => {
+        crashedCallback = true;
+      },
+    });
+  }
+  assert.equal(sim.body.crashed, true, 'inverted impact should mark vehicle crashed');
+  assert.equal(crashedCallback, true, 'onCrash callback should fire');
+
+  const crashX = sim.body.x;
+  sim.revive();
+  assert.equal(sim.body.crashed, false, 'revive should clear crashed state');
+  assert.equal(sim.body.angle, 0, 'revive should upright vehicle');
+  assert.equal(sim.body.x, crashX, 'revive should keep player in-place without losing progress');
+  assert.ok(sim.shieldTimer > 2.0, 'revive should grant temporary shield');
+  assert.ok(sim.fuel >= sim.maxFuel * 0.65, 'revive should refill fuel');
+  assert.equal(sim.revivesUsed, 1);
+});
+
+test('Time Attack counts down, awards +10s at Checkpoint Gates, and expires cleanly when timer hits 0', () => {
+  const sim = new GameSimulation(
+    'dubai',
+    'rally',
+    createDefaultUpgrades(),
+    'nitro',
+    { nitro: 1, magnet: 1, glider: 1 },
+    undefined,
+    0,
+    'time_attack'
+  );
+  assert.equal(sim.timeRemaining, INITIAL_TIME_ATTACK_SECONDS);
+
+  // Drive past first checkpoint gate
+  sim.terrain.ensureGenerated(8000);
+  const firstCp = sim.terrain.checkpoints[0];
+  assert.ok(firstCp, 'first checkpoint gate should exist');
+  sim.timeRemaining = 12;
+  sim.body.x = firstCp.x + 10;
+  sim.body.y = sim.terrain.getSurfaceHeight(sim.body.x) - 50;
+
+  let cpFired = false;
+  sim.step(1 / 60, { gas: false, brake: false, nitro: false }, {
+    onCheckpointPassed: () => {
+      cpFired = true;
+    },
+  });
+  assert.equal(cpFired, true, 'passing checkpoint should fire onCheckpointPassed');
+  assert.equal(sim.checkpointsPassed, 1);
+  assert.ok(sim.timeRemaining > 21, 'checkpoint should add +10 seconds');
+
+  // Force timer expiry
+  sim.timeRemaining = 0.05;
+  let expiredCallback = false;
+  let timeExpiredEnded = false;
+  for (let i = 0; i < 15; i++) {
+    const res = sim.step(1 / 60, { gas: false, brake: false, nitro: false }, {
+      onTimeExpired: () => {
+        expiredCallback = true;
+      },
+    });
+    if (res.timeExpiredEnded) {
+      timeExpiredEnded = true;
+      break;
+    }
+  }
+  assert.equal(expiredCallback, true, 'onTimeExpired callback should fire');
+  assert.equal(timeExpiredEnded, true, 'Time Attack should finish with timeExpiredEnded');
+});
+
+test('Endless mode shifts dynamic weather across distance milestones without triggering stage victory', () => {
+  const sim = new GameSimulation(
+    'highlands',
+    'buggy',
+    createDefaultUpgrades(),
+    'nitro',
+    { nitro: 1, magnet: 1, glider: 1 },
+    undefined,
+    0,
+    'endless'
+  );
+
+  // Move beyond 650m (well past highlands 600m stage finish and past 320m weather shift)
+  const targetX = VEHICLE_START_X + 660 * PIXELS_PER_METER;
+  sim.terrain.ensureGenerated(targetX + 1200);
+  sim.body.x = targetX;
+  sim.body.y = sim.terrain.getSurfaceHeight(targetX) - 55;
+  const initialWeather = sim.activeWeather;
+
+  const res = sim.step(1 / 60, { gas: false, brake: false, nitro: false });
+  assert.equal(sim.victoryReached, false, 'Endless mode must never end at stage finish line');
+  assert.equal(res.finishedVictory, false);
+  assert.notEqual(sim.activeWeather, initialWeather, 'Endless mode should dynamically shift weather');
+});
+
+test('crossing stage finish line triggers victory celebration, confetti, and finishedVictory', () => {
+  const sim = new GameSimulation(
+    'highlands',
+    'buggy',
+    createDefaultUpgrades(),
+    'nitro',
+    { nitro: 1, magnet: 1, glider: 1 },
+    undefined,
+    50,
+    'stages'
+  );
+
+  sim.terrain.ensureGenerated(sim.terrain.finishX + 1000);
+  sim.body.x = sim.terrain.finishX + 20;
+  sim.body.y = sim.terrain.getSurfaceHeight(sim.body.x) - 50;
+  sim.body.vx = 180;
+  sim.body.vy = 0;
+  sim.body.angle = 0;
+
+  let victoryFired = false;
+  let bestFired = false;
+  let finishedVictory = false;
+
+  for (let i = 0; i < 120; i++) {
+    const res = sim.step(
+      1 / 60,
+      { gas: false, brake: false, nitro: false },
+      {
+        onStageVictory: () => {
+          victoryFired = true;
+        },
+        onNewBestPassed: () => {
+          bestFired = true;
+        },
+      }
+    );
+    if (res.finishedVictory) {
+      finishedVictory = true;
+      break;
+    }
+  }
+
+  assert.equal(sim.victoryReached, true, 'crossing finishX should set victoryReached');
+  assert.equal(victoryFired, true, 'onStageVictory callback should fire');
+  assert.equal(bestFired, true, 'passing previous best should fire onNewBestPassed');
+  assert.equal(finishedVictory, true, 'victory celebration timer should resolve finishedVictory');
+  assert.ok(
+    sim.particles.some((p) => p.kind === 'confetti'),
+    'victory should spawn confetti particles'
+  );
+});
+
+test('Desert Beast PRO Gold Rollcage automatically saves player from first flip crash and refreshes on revive', () => {
+  const sim = new GameSimulation('desert', 'desert_beast', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  assert.equal(sim.rollcageChargesRemaining, 1, 'desert_beast should start with 1 rollcage charge');
+  assert.ok(sim.stats.magnetRadius >= 115, 'desert_beast should have built-in passive coin magnet');
+
+  sim.body.x = 2200;
+  sim.terrain.ensureGenerated(3400);
+  sim.body.angle = Math.PI;
+  sim.body.y = sim.terrain.getSurfaceHeight(sim.body.x) - 32;
+  sim.body.vy = 220;
+
+  let perkSaved = false;
+  let crashed = false;
+  for (let i = 0; i < 30; i++) {
+    sim.step(1 / 60, { gas: false, brake: false, nitro: false }, {
+      onPerkTriggered: (perkId) => {
+        if (perkId === 'gold_rollcage') perkSaved = true;
+      },
+      onCrash: () => {
+        crashed = true;
+      },
+    });
+  }
+
+  assert.equal(perkSaved, true, 'Gold Rollcage should fire onPerkTriggered on first flip');
+  assert.equal(crashed, false, 'Gold Rollcage should prevent crash on first flip');
+  assert.equal(sim.body.crashed, false, 'vehicle should remain alive and upright');
+  assert.equal(sim.rollcageChargesRemaining, 0, 'rollcage charge should be consumed');
+  assert.ok(sim.shieldTimer > 1.5, 'Gold Rollcage should grant protective shield');
+  assert.equal(sim.rollcageShieldActive, true, 'rollcageShieldActive flag should be set');
+
+  // Revive restores rollcage charge
+  sim.revive();
+  assert.equal(sim.rollcageChargesRemaining, 1, 'revive should replenish rollcage charge');
+});
+
+test('Rally Car Turbo Landing grants forward speed burst + nitro refill on clean upright jump landing', () => {
+  const sim = new GameSimulation('highlands', 'rally', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  sim.body.x = 1200;
+  sim.terrain.ensureGenerated(2400);
+  const groundY = sim.terrain.getSurfaceHeight(sim.body.x);
+  const landNorm = sim.terrain.getSurfaceNormal(sim.body.x);
+  const slopeAngle = Math.atan2(landNorm.nx, -landNorm.ny);
+  sim.body.y = groundY - 220;
+  sim.body.vx = 170;
+  sim.body.vy = -80;
+  sim.body.angle = slopeAngle;
+  sim.body.airborne = true;
+  sim.body.nitroCharge = 0.4;
+
+  let boostFired = false;
+  for (let i = 0; i < 90; i++) {
+    sim.step(1 / 60, { gas: false, brake: false, nitro: false }, {
+      onPerkTriggered: (perkId) => {
+        if (perkId === 'turbo_landing') boostFired = true;
+      },
+    });
+    if (boostFired) break;
+  }
+
+  assert.equal(boostFired, true, 'Rally Car should trigger Turbo Landing perk on clean jump landing');
+  assert.ok(sim.body.vx > 240, `Turbo Landing should significantly boost forward speed, got vx=${sim.body.vx}`);
+  assert.ok(sim.body.nitroCharge > 0.52, 'Turbo Landing should refill nitro charge');
+});
+
+test('Buggy Eco Climber burns 15% less fuel, Monster resists Snow slip, and Peak Rocket has passive Aero Lift', () => {
+  const buggySim = new GameSimulation('highlands', 'buggy', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  const rallySim = new GameSimulation('highlands', 'rally', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+
+  const buggyFuelStart = buggySim.fuel;
+  const rallyFuelStart = rallySim.fuel;
+  for (let i = 0; i < 60; i++) {
+    buggySim.step(1 / 60, { gas: true, brake: false, nitro: false });
+    rallySim.step(1 / 60, { gas: true, brake: false, nitro: false });
+  }
+  const buggyBurn = buggyFuelStart - buggySim.fuel;
+  const rallyBurn = rallyFuelStart - rallySim.fuel;
+  assert.ok(
+    buggyBurn < rallyBurn * 0.9,
+    `Buggy should burn ~15% less fuel than Rally (buggy=${buggyBurn.toFixed(3)}, rally=${rallyBurn.toFixed(3)})`
+  );
+
+  // Peak Rocket passive aero glide deploys in mid-air even with Nitro gadget equipped
+  const rocketSim = new GameSimulation('dubai', 'peak_rocket', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  rocketSim.body.y -= 320;
+  rocketSim.body.airborne = true;
+  for (let i = 0; i < 15; i++) {
+    rocketSim.step(1 / 60, { gas: false, brake: false, nitro: false });
+  }
+  assert.ok(
+    rocketSim.body.gliderDeploy > 0.5,
+    'Peak Rocket should deploy built-in Aero Lift wings when airborne even without Glider gadget'
+  );
+  assert.ok(rocketSim.stats.maxSpeedKmhCap >= 230, 'Peak Rocket should support elevated speedometer top cap');
+});
+

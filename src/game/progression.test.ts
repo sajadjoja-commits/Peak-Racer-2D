@@ -1,0 +1,304 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BIOMES,
+  canClaimDailyReward,
+  claimDailyReward,
+  claimMilestone,
+  completeStageAndUnlockNext,
+  computeEffectiveStats,
+  computePlayerLevel,
+  computeVehicleRatings,
+  createDefaultSaveData,
+  createDefaultUpgrades,
+  getClaimableRewardsCount,
+  getReviveGemCost,
+  getStageStars,
+  getUpgradeCost,
+  getUpgradeGemCost,
+  parseSaveData,
+  purchaseUpgrade,
+  purchaseUpgradeWithGems,
+  resetSaveData,
+  spendGemsForRevive,
+  unlockOrEquipGadget,
+  unlockOrSelectVehicle,
+  unlockVehicleWithGems,
+  upgradeGadget,
+  VEHICLE_ORDER,
+  VEHICLES,
+} from './progression';
+import { createStuntTracker, updateStuntTracker } from './stunts';
+
+test('upgrade purchase deducts coins or Rare Gems and increases upgrade level & effective torque', () => {
+  const save = createDefaultSaveData();
+  const cost = getUpgradeCost('engine', 1);
+  assert.ok(save.coins >= cost, 'starter coins should afford first engine upgrade');
+
+  const beforeStats = computeEffectiveStats('buggy', save.upgrades.buggy, 'nitro', save.gadgetLevels);
+  const next = purchaseUpgrade(save, 'buggy', 'engine');
+  assert.ok(next !== null);
+  assert.equal(next.coins, save.coins - cost);
+  assert.equal(next.upgrades.buggy.engine, 2);
+
+  // Gem upgrade path
+  const gemCost = getUpgradeGemCost(2);
+  const gemUpgraded = purchaseUpgradeWithGems(next, 'buggy', 'engine');
+  assert.ok(gemUpgraded !== null);
+  assert.equal(gemUpgraded.gems, next.gems - gemCost);
+  assert.equal(gemUpgraded.upgrades.buggy.engine, 3);
+
+  const afterStats = computeEffectiveStats('buggy', gemUpgraded.upgrades.buggy, 'nitro', gemUpgraded.gadgetLevels);
+  assert.ok(afterStats.torque > beforeStats.torque);
+  assert.ok(afterStats.maxSpeed > beforeStats.maxSpeed);
+});
+
+test('Rare Gems support instant vehicle unlock and escalating Mid-Stage Revive cost (1->2->4->6)', () => {
+  const save = { ...createDefaultSaveData(), gems: 10 };
+  const unlockedRally = unlockVehicleWithGems(save, 'rally');
+  assert.ok(unlockedRally !== null);
+  assert.equal(unlockedRally.selectedVehicle, 'rally');
+  assert.equal(unlockedRally.gems, 2);
+
+  assert.equal(getReviveGemCost(0), 1);
+  assert.equal(getReviveGemCost(1), 2);
+  assert.equal(getReviveGemCost(2), 4);
+  assert.equal(getReviveGemCost(3), 6);
+
+  const afterRevive1 = spendGemsForRevive(unlockedRally, 0);
+  assert.ok(afterRevive1 !== null);
+  assert.equal(afterRevive1.gems, 1);
+  // Second revive costs 2 gems, so only 1 gem left is rejected
+  assert.equal(spendGemsForRevive(afterRevive1, 1), null);
+});
+
+test('vehicle & gadget unlocks enforce coin cost and persist through JSON serialization (including sunset->desert migration)', () => {
+  const save = { ...createDefaultSaveData(), coins: 2000 };
+  assert.equal(unlockOrSelectVehicle(save, 'monster'), null, 'cannot afford 3000-coin monster truck');
+
+  const withRally = unlockOrSelectVehicle(save, 'rally');
+  assert.ok(withRally !== null);
+  assert.equal(withRally.selectedVehicle, 'rally');
+  assert.ok(withRally.unlockedVehicles.includes('rally'));
+
+  const withMagnet = unlockOrEquipGadget(withRally, 'magnet');
+  assert.ok(withMagnet !== null);
+  assert.equal(withMagnet.equippedGadget, 'magnet');
+
+  const upgradedMagnet = upgradeGadget(withMagnet, 'magnet');
+  assert.ok(upgradedMagnet !== null);
+  assert.equal(upgradedMagnet.gadgetLevels.magnet, 2);
+
+  const restored = parseSaveData(JSON.stringify(upgradedMagnet));
+  assert.equal(restored.selectedVehicle, 'rally');
+  assert.equal(restored.equippedGadget, 'magnet');
+  assert.equal(restored.gadgetLevels.magnet, 2);
+  assert.ok(restored.unlockedBiomes.includes('baghdad'), 'Baghdad is unlocked by default');
+
+  // Legacy sunset save migration
+  const migrated = parseSaveData(
+    JSON.stringify({
+      selectedBiome: 'sunset',
+      unlockedBiomes: ['highlands', 'desert'],
+      bestByBiome: { highlands: 120, sunset: 410 },
+    })
+  );
+  assert.equal(migrated.selectedBiome, 'desert');
+  assert.equal(migrated.bestByBiome.desert, 410);
+});
+
+test('completing stages progressively unlocks all 7 worlds (including Baghdad, Dubai, Kurdistan) and awards coins + gems', () => {
+  const save = createDefaultSaveData();
+  assert.deepEqual(save.unlockedBiomes, ['highlands', 'baghdad']);
+
+  const r1 = completeStageAndUnlockNext(save, 'highlands');
+  assert.equal(r1.unlockedNextBiome, 'desert');
+  assert.equal(r1.completionBonus, BIOMES.highlands.completionBonus);
+  assert.equal(r1.completionGems, BIOMES.highlands.completionGems);
+  assert.equal(r1.save.gems, save.gems + BIOMES.highlands.completionGems);
+
+  // Replaying an already completed stage gives 40% repeat coins and 0 repeat gems
+  const r1Repeat = completeStageAndUnlockNext(r1.save, 'highlands');
+  assert.equal(r1Repeat.unlockedNextBiome, null);
+  assert.equal(r1Repeat.completionGems, 0);
+  assert.equal(r1Repeat.completionBonus, Math.round(BIOMES.highlands.completionBonus * 0.4));
+
+  const r2 = completeStageAndUnlockNext(r1.save, 'desert');
+  // Baghdad was already unlocked by default, so desert completion does not double-unlock it
+  assert.equal(r2.unlockedNextBiome, null);
+  const r3 = completeStageAndUnlockNext(r2.save, 'baghdad');
+  assert.equal(r3.unlockedNextBiome, 'forest');
+  const r4 = completeStageAndUnlockNext(r3.save, 'forest');
+  assert.equal(r4.unlockedNextBiome, 'dubai');
+  const r5 = completeStageAndUnlockNext(r4.save, 'dubai');
+  assert.equal(r5.unlockedNextBiome, 'kurdistan');
+  const r6 = completeStageAndUnlockNext(r5.save, 'kurdistan');
+  assert.equal(r6.unlockedNextBiome, 'snow');
+  const r7 = completeStageAndUnlockNext(r6.save, 'snow');
+  assert.equal(r7.unlockedNextBiome, null);
+  assert.equal(r7.save.completedBiomes.length, 7);
+});
+
+test('daily rewards claim once per calendar day (with Day 3 bonus gem) and milestones award coins + gems', () => {
+  const initial = createDefaultSaveData();
+  assert.equal(canClaimDailyReward(initial, '2026-05-01'), true);
+  assert.equal(getClaimableRewardsCount(initial, '2026-05-01'), 1);
+
+  const day1 = claimDailyReward(initial, '2026-05-01');
+  assert.ok(day1 !== null);
+  assert.equal(day1.rewardCoins, 150);
+  assert.equal(day1.rewardGems, 0);
+  assert.equal(claimDailyReward(day1.save, '2026-05-01'), null);
+
+  const day2 = claimDailyReward(day1.save, '2026-05-02');
+  assert.ok(day2 !== null);
+  assert.equal(day2.rewardCoins, 250);
+
+  const day3 = claimDailyReward(day2.save, '2026-05-03');
+  assert.ok(day3 !== null);
+  assert.equal(day3.rewardCoins, 350);
+  assert.equal(day3.rewardGems, 1, 'Day 3 streak should award 1 bonus Rare Gem');
+  assert.equal(day3.save.gems, day2.save.gems + 1);
+
+  // Milestone locked before reaching distance, claimable once reached with coins + gems
+  assert.equal(claimMilestone(day3.save, 'dist_300'), null);
+  const withDist = { ...day3.save, bestDistance: 350 };
+  const milestoneRes = claimMilestone(withDist, 'dist_300');
+  assert.ok(milestoneRes !== null);
+  assert.equal(milestoneRes.rewardCoins, 200);
+  assert.equal(milestoneRes.rewardGems, 1);
+  assert.equal(milestoneRes.save.gems, withDist.gems + 1);
+  assert.equal(claimMilestone(milestoneRes.save, 'dist_300'), null);
+});
+
+test('stunt tracker awards localized Arabic Back Flip, Front Flip, and Big Air (>1.2s) upon safe landing', () => {
+  const tracker = createStuntTracker(0);
+  const steps = 84;
+  const dt = 1 / 60;
+  let angle = 0;
+  for (let i = 0; i < steps; i++) {
+    angle -= (Math.PI * 2) / steps;
+    const midEvents = updateStuntTracker(tracker, true, angle, dt, false);
+    assert.equal(midEvents.length, 0);
+  }
+  const landedEvents = updateStuntTracker(tracker, false, angle, dt, false);
+  const types = landedEvents.map((e) => e.type);
+  assert.ok(types.includes('backflip'), 'should award backflip');
+  assert.ok(types.includes('bigair'), 'should award big air for >1.2s');
+  assert.ok(
+    landedEvents.some((e) => e.label.includes('شقلبة خلفية')),
+    'backflip label should be in Arabic'
+  );
+  assert.ok(
+    landedEvents.some((e) => e.label.includes('قفزة عالية')),
+    'big air label should be in Arabic'
+  );
+  assert.equal(tracker.totalFlips, 1);
+  assert.equal(tracker.totalBigAirs, 1);
+});
+
+test('computePlayerLevel, getStageStars, settings persistence, and resetSaveData behave deterministically', () => {
+  const base = createDefaultSaveData();
+  assert.equal(base.settings.graphicsQuality, 'high');
+  assert.equal(base.settings.controlSize, 'standard');
+  assert.equal(base.settings.defaultCamera, 'side');
+  assert.equal(base.settings.screenShake, true);
+  assert.equal(base.settings.sfxVolume, 0.85);
+
+  const lvl0 = computePlayerLevel(base);
+  assert.equal(lvl0.level, 1);
+  assert.equal(lvl0.xp, 0);
+
+  // Progress stage stars: 0 -> 1 (35%) -> 2 (70%) -> 3 (100% / completed)
+  assert.equal(getStageStars(base, 'highlands'), 0);
+  const star1 = { ...base, bestByBiome: { ...base.bestByBiome, highlands: 220 } };
+  assert.equal(getStageStars(star1, 'highlands'), 1);
+  const star2 = { ...base, bestByBiome: { ...base.bestByBiome, highlands: 430 } };
+  assert.equal(getStageStars(star2, 'highlands'), 2);
+  const star3 = completeStageAndUnlockNext(star2, 'highlands').save;
+  assert.equal(getStageStars(star3, 'highlands'), 3);
+
+  // Player level scales cleanly with completed stages, best distance, and upgrades
+  const progressed = {
+    ...star3,
+    bestDistance: 950,
+    completedBiomes: ['highlands', 'desert', 'baghdad'] as typeof base.completedBiomes,
+  };
+  const lvlProgressed = computePlayerLevel(progressed);
+  assert.ok(lvlProgressed.level >= 3, 'progressed player should level up');
+
+  // Settings serialize and sanitize safely through parseSaveData
+  const customized = {
+    ...progressed,
+    settings: {
+      sfxVolume: 0.4,
+      graphicsQuality: 'medium' as const,
+      screenShake: false,
+      controlSize: 'large' as const,
+      defaultCamera: 'cockpit' as const,
+    },
+  };
+  const restored = parseSaveData(JSON.stringify(customized));
+  assert.deepEqual(restored.settings, customized.settings);
+
+  // Invalid / out-of-range settings fall back or clamp safely
+  const clamped = parseSaveData(
+    JSON.stringify({
+      settings: {
+        sfxVolume: 4.5,
+        graphicsQuality: 'ultra_invalid',
+        screenShake: 'nope',
+      },
+    })
+  );
+  assert.equal(clamped.settings.sfxVolume, 1);
+  assert.equal(clamped.settings.graphicsQuality, 'high');
+  assert.equal(clamped.settings.screenShake, true);
+
+  // Reset returns clean defaults
+  const reset = resetSaveData();
+  assert.equal(reset.coins, 250);
+  assert.equal(reset.gems, 3);
+  assert.equal(reset.completedBiomes.length, 0);
+  assert.equal(reset.settings.graphicsQuality, 'high');
+});
+
+test('every vehicle has a unique Special Ability perk with distinct stat modifiers and unified 0..100 ratings', () => {
+  const perkIds = new Set<string>();
+  for (const vid of VEHICLE_ORDER) {
+    const v = VEHICLES[vid];
+    assert.ok(v.perk.name.length > 0, `${vid} must have Arabic perk name`);
+    assert.ok(v.perk.description.length > 0, `${vid} must have Arabic perk description`);
+    perkIds.add(v.perk.id);
+
+    const stats = computeEffectiveStats(vid, createDefaultUpgrades(), 'nitro', {
+      nitro: 1,
+      magnet: 1,
+      glider: 1,
+    });
+    const ratings = computeVehicleRatings(stats);
+    assert.ok(ratings.speedPct > 0 && ratings.speedPct <= 100);
+    assert.ok(ratings.torquePct > 0 && ratings.torquePct <= 100);
+    assert.ok(ratings.gripPct > 0 && ratings.gripPct <= 100);
+  }
+  assert.equal(perkIds.size, VEHICLE_ORDER.length, 'each vehicle must have a unique perk ID');
+
+  const buggyStats = computeEffectiveStats('buggy', createDefaultUpgrades(), 'nitro', { nitro: 1, magnet: 1, glider: 1 });
+  const rallyStats = computeEffectiveStats('rally', createDefaultUpgrades(), 'nitro', { nitro: 1, magnet: 1, glider: 1 });
+  const monsterStats = computeEffectiveStats('monster', createDefaultUpgrades(), 'nitro', { nitro: 1, magnet: 1, glider: 1 });
+  const beastStats = computeEffectiveStats('desert_beast', createDefaultUpgrades(), 'nitro', { nitro: 1, magnet: 1, glider: 1 });
+  const rocketStats = computeEffectiveStats('peak_rocket', createDefaultUpgrades(), 'nitro', { nitro: 1, magnet: 1, glider: 1 });
+
+  assert.equal(buggyStats.fuelBurnScale, 0.85);
+  assert.equal(buggyStats.stuntBonusMultiplier, 1.2);
+  assert.ok(rallyStats.landingBoostSpeed > 0);
+  assert.ok(rallyStats.nitroRechargeRate > buggyStats.nitroRechargeRate);
+  assert.equal(monsterStats.terrainPenaltyResistance, 0.65);
+  assert.equal(monsterStats.landingShockReduction, 0.35);
+  assert.equal(beastStats.rollcageCharges, 1);
+  assert.ok(beastStats.magnetRadius >= 115);
+  assert.equal(rocketStats.passiveAeroGlide, true);
+  assert.ok(rocketStats.nitroThrust > buggyStats.nitroThrust);
+  assert.ok(rocketStats.gliderGravityScale < 0.9);
+});
+

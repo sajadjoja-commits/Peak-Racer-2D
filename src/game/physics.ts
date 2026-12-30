@@ -1,0 +1,1483 @@
+import { BIOMES, computeEffectiveStats, VEHICLES } from './progression';
+import { PIXELS_PER_METER, TerrainWorld, VEHICLE_START_X } from './terrain';
+import { createStuntTracker, StuntTrackerState, updateStuntTracker } from './stunts';
+import type {
+  BiomeConfig,
+  BiomeId,
+  FloatingPopup,
+  GadgetId,
+  GameMode,
+  GameOverReason,
+  InputState,
+  Particle,
+  StuntEvent,
+  UpgradeLevels,
+  VehicleBody,
+  VehicleConfig,
+  VehicleId,
+  VehiclePerkId,
+  WeatherKind,
+  WheelState,
+} from './types';
+
+export const GRAVITY = 880; // px/s^2
+export const INITIAL_TIME_ATTACK_SECONDS = 28;
+const PARTICLE_POOL_SIZE = 320;
+const ENDLESS_WEATHER_CYCLE: WeatherKind[] = ['clear', 'dust', 'rain', 'snow'];
+const WEATHER_ARABIC_NAMES: Record<WeatherKind, string> = {
+  clear: 'سماء صافية',
+  dust: 'رياح رملية',
+  rain: 'أمطار غزيرة',
+  snow: 'عاصفة ثلجية',
+};
+
+export interface PhysicsCallbacks {
+  onCoinPickup?: (value: number, x: number, y: number, streak: number) => void;
+  onGemPickup?: (x: number, y: number) => void;
+  onFuelPickup?: (x: number, y: number) => void;
+  onCheckpointPassed?: (bonusSeconds: number, index: number) => void;
+  onHardLanding?: (intensity: number) => void;
+  onStuntLanded?: (events: StuntEvent[], x: number, y: number) => void;
+  onNewBestPassed?: () => void;
+  onStageVictory?: () => void;
+  onPerkTriggered?: (perkId: VehiclePerkId, label: string, sublabel: string) => void;
+  onCrash?: (x: number, y: number) => void;
+  onOutOfFuel?: () => void;
+  onTimeExpired?: () => void;
+}
+
+export class GameSimulation {
+  readonly terrain: TerrainWorld;
+  readonly biomeConfig: BiomeConfig;
+  readonly gameMode: GameMode;
+  readonly vehicleId: VehicleId;
+  readonly vehicleConfig: VehicleConfig;
+  readonly equippedGadget: GadgetId;
+  readonly stats: ReturnType<typeof computeEffectiveStats>;
+  readonly previousBestMeters: number;
+
+  body: VehicleBody;
+  stunts: StuntTrackerState;
+
+  fuel: number;
+  maxFuel: number;
+  outOfFuelTimer = 0;
+  outOfFuelTriggered = false;
+
+  // Time Attack & Endless dynamic state
+  timeRemaining = INITIAL_TIME_ATTACK_SECONDS;
+  timeExpiredTriggered = false;
+  checkpointsPassed = 0;
+  activeWeather: WeatherKind;
+  private weatherStageIndex = 0;
+
+  // Rare Gems, Mid-Stage Revive Shield & Vehicle Special Perk state
+  runGems = 0;
+  revivesUsed = 0;
+  shieldTimer = 0;
+  rollcageShieldActive = false;
+  rollcageChargesRemaining = 0;
+  perkFlashTimer = 0;
+  private landingBoostCooldown = 0;
+
+  distanceMeters = 0;
+  maxX = VEHICLE_START_X;
+  runCoins = 0;
+  fuelCansCollected = 0;
+  passedBestFlag = false;
+  victoryReached = false;
+  victoryCelebrationTimer = 0;
+
+  coinStreak = 0;
+  coinStreakTimer = 0;
+
+  // Juice, camera & pooled particles
+  particles: Particle[] = [];
+  private particleCursor = 0;
+  popups: FloatingPopup[] = [];
+  cameraX = 0;
+  cameraY = 0;
+  cameraZoom = 1;
+  trauma = 0;
+  hitstop = 0;
+  crashSlowMoTimer = 0;
+  gameOverReason: GameOverReason | null = null;
+  elapsedTime = 0;
+  private exhaustTimer = 0;
+  private dirtTimer = 0;
+
+  constructor(
+    biomeId: BiomeId,
+    vehicleId: VehicleId,
+    upgrades: UpgradeLevels,
+    equippedGadget: GadgetId,
+    gadgetLevels: Record<GadgetId, number>,
+    seed?: number,
+    previousBestMeters = 0,
+    gameMode: GameMode = 'stages'
+  ) {
+    this.gameMode = gameMode;
+    this.terrain = new TerrainWorld(biomeId, seed, gameMode);
+    this.biomeConfig = BIOMES[biomeId];
+    this.activeWeather = this.biomeConfig.weatherType;
+    this.vehicleId = vehicleId;
+    this.vehicleConfig = VEHICLES[vehicleId];
+    this.equippedGadget = equippedGadget;
+    this.stats = computeEffectiveStats(vehicleId, upgrades, equippedGadget, gadgetLevels);
+    this.previousBestMeters = Math.max(0, Math.floor(previousBestMeters));
+
+    this.maxFuel = this.stats.fuelDuration;
+    this.fuel = this.maxFuel;
+    this.rollcageChargesRemaining = this.stats.rollcageCharges;
+
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      this.particles.push({
+        active: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        size: 4,
+        endSize: 0,
+        alpha: 1,
+        color: '#fff',
+        life: 0,
+        maxLife: 1,
+        gravity: 300,
+        kind: 'dirt',
+      });
+    }
+
+    this.body = this.createInitialBody();
+    this.stunts = createStuntTracker(this.body.angle);
+    this.cameraX = this.body.x + 140;
+    this.cameraY = this.body.y - 30;
+  }
+
+  /**
+   * Mid-Stage Revive: resets vehicle upright in-place with temporary shield, fuel refill, and time boost.
+   */
+  revive(): void {
+    const cfg = this.vehicleConfig;
+    const x = this.body.x;
+    const groundY = this.terrain.getSurfaceHeight(x);
+    const wheelR = Math.max(cfg.rearWheelRadius, cfg.frontWheelRadius);
+
+    this.body.y = groundY - wheelR - cfg.mountOffsetY - cfg.restSuspension - 18;
+    this.body.vx = 0;
+    this.body.vy = 0;
+    this.body.angle = 0;
+    this.body.omega = 0;
+    this.body.crashed = false;
+    this.body.upsideDownTimer = 0;
+    this.body.rearWheel.extension = cfg.restSuspension;
+    this.body.frontWheel.extension = cfg.restSuspension;
+    this.body.rearWheel.angularVel = 0;
+    this.body.frontWheel.angularVel = 0;
+    this.syncWheelAndHeadWorldPositions(this.body);
+
+    this.fuel = Math.max(this.fuel, this.maxFuel * 0.68);
+    this.outOfFuelTimer = 0;
+    this.outOfFuelTriggered = false;
+    this.crashSlowMoTimer = 0;
+    this.gameOverReason = null;
+    this.shieldTimer = 2.8;
+    this.rollcageShieldActive = false;
+    this.rollcageChargesRemaining = Math.max(
+      this.rollcageChargesRemaining,
+      this.stats.rollcageCharges
+    );
+    this.revivesUsed += 1;
+
+    if (this.gameMode === 'time_attack') {
+      this.timeRemaining = Math.max(this.timeRemaining, 14);
+      this.timeExpiredTriggered = false;
+    }
+
+    this.stunts = createStuntTracker(0);
+    this.addPopup(x, this.body.y - 78, 'إكمال السباق!', '#38BDF8', 'درع حماية مفعل', 1.25);
+
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const sp = 110 + Math.random() * 140;
+      this.spawnParticle(
+        x,
+        this.body.y,
+        Math.cos(a) * sp,
+        Math.sin(a) * sp - 40,
+        5,
+        1,
+        i % 2 === 0 ? '#22D3EE' : '#FDE047',
+        0.75,
+        120,
+        'gem'
+      );
+    }
+  }
+
+  getNextCheckpointMeters(): number {
+    for (let i = 0; i < this.terrain.checkpoints.length; i++) {
+      const cp = this.terrain.checkpoints[i];
+      if (!cp.passed) {
+        return Math.max(0, Math.round((cp.x - this.body.x) / PIXELS_PER_METER));
+      }
+    }
+    return 165;
+  }
+
+  private createInitialBody(): VehicleBody {
+    const cfg = this.vehicleConfig;
+    const startX = 40;
+    const groundY = this.terrain.getSurfaceHeight(startX);
+    const wheelR = Math.max(cfg.rearWheelRadius, cfg.frontWheelRadius);
+    // Spawn gently settled onto suspension rest height
+    const chassisY = groundY - wheelR - cfg.mountOffsetY - cfg.restSuspension + 2;
+
+    const makeWheel = (id: 'rear' | 'front'): WheelState => ({
+      id,
+      localMountX: id === 'rear' ? -cfg.wheelBaseHalf : cfg.wheelBaseHalf,
+      localMountY: cfg.mountOffsetY,
+      radius: id === 'rear' ? cfg.rearWheelRadius : cfg.frontWheelRadius,
+      extension: cfg.restSuspension - 2,
+      extensionVel: 0,
+      worldX: startX + (id === 'rear' ? -cfg.wheelBaseHalf : cfg.wheelBaseHalf),
+      worldY: groundY - (id === 'rear' ? cfg.rearWheelRadius : cfg.frontWheelRadius),
+      spinAngle: 0,
+      angularVel: 0,
+      grounded: true,
+      normalX: 0,
+      normalY: -1,
+      skid: 0,
+    });
+
+    const body: VehicleBody = {
+      x: startX,
+      y: chassisY,
+      vx: 0,
+      vy: 0,
+      angle: 0,
+      omega: 0,
+      rearWheel: makeWheel('rear'),
+      frontWheel: makeWheel('front'),
+      headWorldX: startX + cfg.driverHeadLocalX,
+      headWorldY: chassisY + cfg.driverHeadLocalY,
+      headBobAngle: 0,
+      headBobVel: 0,
+      rpm: 0.14,
+      speedKmh: 0,
+      throttleSmooth: 0,
+      airborne: false,
+      nitroActive: false,
+      nitroCharge: 1,
+      gliderDeploy: 0,
+      upsideDownTimer: 0,
+      crashed: false,
+    };
+    this.syncWheelAndHeadWorldPositions(body);
+    return body;
+  }
+
+  private syncWheelAndHeadWorldPositions(b: VehicleBody): void {
+    const cfg = this.vehicleConfig;
+    const cos = Math.cos(b.angle);
+    const sin = Math.sin(b.angle);
+    // Strut down direction in world space (local (0, +1) rotated by angle)
+    const downX = -sin;
+    const downY = cos;
+
+    const updateWheelPos = (w: WheelState) => {
+      const mountX = b.x + w.localMountX * cos - w.localMountY * sin;
+      const mountY = b.y + w.localMountX * sin + w.localMountY * cos;
+      w.worldX = mountX + downX * w.extension;
+      w.worldY = mountY + downY * w.extension;
+    };
+
+    updateWheelPos(b.rearWheel);
+    updateWheelPos(b.frontWheel);
+
+    // Driver head with subtle inertia bob
+    const headBaseX = b.x + cfg.driverHeadLocalX * cos - cfg.driverHeadLocalY * sin;
+    const headBaseY = b.y + cfg.driverHeadLocalX * sin + cfg.driverHeadLocalY * cos;
+    const bobOffset = Math.sin(b.headBobAngle) * 5;
+    b.headWorldX = headBaseX + cos * bobOffset;
+    b.headWorldY = headBaseY + sin * bobOffset;
+  }
+
+  spawnParticle(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    size: number,
+    endSize: number,
+    color: string,
+    maxLife: number,
+    gravity: number,
+    kind: Particle['kind']
+  ): void {
+    const p = this.particles[this.particleCursor];
+    this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
+    p.active = true;
+    p.x = x;
+    p.y = y;
+    p.vx = vx;
+    p.vy = vy;
+    p.size = size;
+    p.endSize = endSize;
+    p.alpha = 1;
+    p.color = color;
+    p.life = 0;
+    p.maxLife = maxLife;
+    p.gravity = gravity;
+    p.kind = kind;
+  }
+
+  addPopup(x: number, y: number, text: string, color: string, subtext?: string, scale = 1): void {
+    this.popups.push({
+      x,
+      y,
+      vy: -56,
+      text,
+      subtext,
+      color,
+      life: 0,
+      maxLife: 1.15,
+      scale,
+    });
+    if (this.popups.length > 18) {
+      this.popups.shift();
+    }
+  }
+
+  /**
+   * Idle visual update for the Title Screen (keeps car gently breathing on the hillside)
+   */
+  stepIdle(rawDt: number): void {
+    const dt = Math.min(rawDt, 0.05);
+    this.elapsedTime += dt;
+    this.terrain.ensureGenerated(this.body.x + 1600);
+    // Gentle spring settle
+    this.stepPhysicsSubsteps(dt, { gas: false, brake: false, nitro: false }, true);
+    this.body.rpm = 0.14 + Math.sin(this.elapsedTime * 11) * 0.02;
+
+    this.exhaustTimer += dt;
+    if (this.exhaustTimer > 0.24) {
+      this.exhaustTimer = 0;
+      const cos = Math.cos(this.body.angle);
+      const sin = Math.sin(this.body.angle);
+      const exX = this.body.x - (this.vehicleConfig.chassisWidth * 0.48) * cos;
+      const exY = this.body.y - (this.vehicleConfig.chassisWidth * 0.48) * sin + 4;
+      this.spawnParticle(
+        exX,
+        exY,
+        -35 - Math.random() * 25,
+        -22 - Math.random() * 18,
+        5,
+        15,
+        'rgba(220, 228, 236, 0.45)',
+        0.75,
+        -25,
+        'smoke'
+      );
+    }
+
+    this.updateParticlesAndPopups(dt);
+    // Title camera frames the car nicely in lower-right / center-right so upper-left sky holds Title Lockup cleanly
+    const targetCamX = this.body.x - 120;
+    const targetCamY = this.body.y - 75;
+    const camBlend = 1 - Math.exp(-5 * dt);
+    this.cameraX += (targetCamX - this.cameraX) * camBlend;
+    this.cameraY += (targetCamY - this.cameraY) * camBlend;
+    this.cameraZoom += (1.06 - this.cameraZoom) * camBlend;
+  }
+
+  /**
+   * Main active gameplay step (supports slow-motion crash beat & finish-line celebration!)
+   */
+  step(rawDt: number, input: InputState, callbacks: PhysicsCallbacks = {}): {
+    finishedCrashSlowMo: boolean;
+    outOfFuelEnded: boolean;
+    timeExpiredEnded: boolean;
+    finishedVictory: boolean;
+  } {
+    const dt = Math.min(rawDt, 0.05);
+    this.elapsedTime += dt;
+
+    if (this.shieldTimer > 0) {
+      this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+      if (this.shieldTimer === 0) {
+        this.rollcageShieldActive = false;
+      }
+    }
+    if (this.perkFlashTimer > 0) {
+      this.perkFlashTimer = Math.max(0, this.perkFlashTimer - dt);
+    }
+    if (this.landingBoostCooldown > 0) {
+      this.landingBoostCooldown = Math.max(0, this.landingBoostCooldown - dt);
+    }
+
+    // Decay screen shake & hitstop in real time
+    this.trauma = Math.max(0, this.trauma - dt * 1.9);
+    if (this.hitstop > 0) {
+      this.hitstop = Math.max(0, this.hitstop - dt);
+      this.updateParticlesAndPopups(dt * 0.25);
+      return {
+        finishedCrashSlowMo: false,
+        outOfFuelEnded: false,
+        timeExpiredEnded: false,
+        finishedVictory: false,
+      };
+    }
+
+    const timeScale = this.body.crashed ? 0.24 : 1.0;
+    const simDt = dt * timeScale;
+
+    if (this.body.crashed) {
+      this.crashSlowMoTimer += dt;
+    }
+    if (this.victoryReached) {
+      this.victoryCelebrationTimer += dt;
+    }
+
+    // Coin combo streak decay
+    if (this.coinStreakTimer > 0) {
+      this.coinStreakTimer = Math.max(0, this.coinStreakTimer - dt);
+      if (this.coinStreakTimer === 0) this.coinStreak = 0;
+    }
+
+    const wasAirborneBefore = this.body.airborne;
+    const preLandingVy = this.body.vy;
+    const preLandingAirTime = this.stunts.airTime;
+
+    // Expand terrain ahead of vehicle
+    this.terrain.ensureGenerated(this.body.x + 1200);
+    this.terrain.decayBridgeSag(simDt);
+
+    // Fuel consumption (scaled by vehicle Eco Climber fuelBurnScale)
+    const hasFuel = this.fuel > 0;
+    if (!this.body.crashed && !this.victoryReached) {
+      const gasDrain = input.gas ? 1.0 : input.brake ? 0.58 : 0.14;
+      const nitroExtra = this.body.nitroActive ? 0.35 : 0;
+      this.fuel = Math.max(
+        0,
+        this.fuel - (gasDrain + nitroExtra) * this.stats.fuelBurnScale * simDt
+      );
+    }
+
+    const effectiveInput: InputState =
+      this.victoryReached
+        ? { gas: false, brake: this.body.vx > 80, nitro: false }
+        : !hasFuel || this.body.crashed
+          ? { gas: false, brake: input.brake && !this.body.crashed, nitro: false }
+          : input;
+
+    // Run high-precision spring-damper substeps
+    const justCrashed = this.stepPhysicsSubsteps(simDt, effectiveInput, false);
+
+    if (justCrashed && !this.victoryReached) {
+      // Desert Beast PRO Special Perk: Gold Rollcage Auto-Recover Shield!
+      if (this.rollcageChargesRemaining > 0) {
+        this.rollcageChargesRemaining -= 1;
+        const cfg = this.vehicleConfig;
+        const groundY = this.terrain.getSurfaceHeight(this.body.x);
+        const wheelR = Math.max(cfg.rearWheelRadius, cfg.frontWheelRadius);
+        this.body.crashed = false;
+        this.body.upsideDownTimer = 0;
+        this.body.angle = 0;
+        this.body.omega = 0;
+        this.body.y = Math.min(
+          this.body.y - 16,
+          groundY - wheelR - cfg.mountOffsetY - cfg.restSuspension - 18
+        );
+        this.body.vy = -195;
+        this.body.vx = Math.max(this.body.vx * 0.65, 110);
+        this.body.rearWheel.extension = cfg.restSuspension;
+        this.body.frontWheel.extension = cfg.restSuspension;
+        this.syncWheelAndHeadWorldPositions(this.body);
+
+        this.shieldTimer = 2.2;
+        this.rollcageShieldActive = true;
+        this.perkFlashTimer = 1.6;
+        this.trauma = Math.max(this.trauma, 0.45);
+        this.stunts = createStuntTracker(0);
+        this.addPopup(
+          this.body.x,
+          this.body.y - 78,
+          'درع القفص الذهبي!',
+          '#FACC15',
+          'إنقاذ تلقائي',
+          1.28
+        );
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * Math.PI * 2;
+          const sp = 110 + Math.random() * 155;
+          this.spawnParticle(
+            this.body.x,
+            this.body.y - 10,
+            Math.cos(a) * sp,
+            Math.sin(a) * sp - 60,
+            5.5,
+            1,
+            i % 2 === 0 ? '#FACC15' : '#FEF08A',
+            0.7,
+            180,
+            'spark'
+          );
+        }
+        callbacks.onPerkTriggered?.(
+          'gold_rollcage',
+          'درع القفص الذهبي!',
+          'إنقاذ تلقائي من الانقلاب'
+        );
+      } else {
+        this.gameOverReason = 'flipped';
+        this.hitstop = 0.055;
+        this.trauma = 0.85;
+        this.addPopup(
+          this.body.x,
+          this.body.y - 68,
+          'انقلاب المركبة!',
+          '#F87171',
+          'سقوط السائق',
+          1.25
+        );
+        // Crash dust & spark burst
+        for (let i = 0; i < 20; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 70 + Math.random() * 210;
+          this.spawnParticle(
+            this.body.headWorldX,
+            this.body.headWorldY,
+            Math.cos(a) * sp,
+            Math.sin(a) * sp - 90,
+            i % 3 === 0 ? 4 : 7,
+            1,
+            i % 3 === 0 ? '#FDE047' : '#A88263',
+            0.5 + Math.random() * 0.45,
+            460,
+            i % 3 === 0 ? 'spark' : 'dirt'
+          );
+        }
+        callbacks.onCrash?.(this.body.headWorldX, this.body.headWorldY);
+      }
+    }
+
+    // Hard landing feedback (Monster Truck absorbs 35% of impact trauma)
+    if (wasAirborneBefore && !this.body.airborne && preLandingVy > 230 && !this.body.crashed) {
+      const intensity = Math.min(1, (preLandingVy - 200) / 480);
+      const shockScale = 1 - this.stats.landingShockReduction;
+      this.trauma = Math.max(this.trauma, intensity * 0.52 * shockScale);
+      if (this.stats.landingShockReduction > 0 && intensity > 0.45) {
+        this.perkFlashTimer = Math.max(this.perkFlashTimer, 0.75);
+      }
+      callbacks.onHardLanding?.(intensity * shockScale);
+      for (let i = 0; i < Math.round(6 + intensity * 12); i++) {
+        const w = i % 2 === 0 ? this.body.rearWheel : this.body.frontWheel;
+        this.spawnParticle(
+          w.worldX + (Math.random() - 0.5) * 20,
+          w.worldY + w.radius * 0.8,
+          (Math.random() - 0.5) * 180 - this.body.vx * 0.15,
+          -40 - Math.random() * 140 * intensity,
+          4 + Math.random() * 4,
+          1,
+          '#8B5E3C',
+          0.42 + Math.random() * 0.3,
+          520,
+          'dirt'
+        );
+      }
+    }
+
+    // Rally Special Perk: Automatic Turbo Landing Boost on clean slope-aligned jump landings
+    if (
+      wasAirborneBefore &&
+      !this.body.airborne &&
+      !this.body.crashed &&
+      !this.victoryReached &&
+      this.stats.landingBoostSpeed > 0 &&
+      preLandingAirTime >= 0.4 &&
+      this.landingBoostCooldown <= 0
+    ) {
+      const landNorm = this.terrain.getSurfaceNormal(this.body.x);
+      const slopeAngle = Math.atan2(landNorm.nx, -landNorm.ny);
+      const angleDiff = Math.abs(
+        Math.atan2(Math.sin(this.body.angle - slopeAngle), Math.cos(this.body.angle - slopeAngle))
+      );
+      if (angleDiff <= 0.52) {
+        const boostVx = Math.cos(this.body.angle) * this.stats.landingBoostSpeed;
+        const maxBoostedVx = this.stats.maxSpeed * 1.25;
+        this.body.vx = Math.min(maxBoostedVx, Math.max(this.body.vx + boostVx, 240));
+        if (this.equippedGadget === 'nitro') {
+          this.body.nitroCharge = Math.min(1, this.body.nitroCharge + 0.18);
+        }
+        this.perkFlashTimer = 1.25;
+        this.landingBoostCooldown = 0.85;
+        this.addPopup(
+          this.body.x,
+          this.body.y - 76,
+          'دفعة هبوط!',
+          '#38BDF8',
+          'توربو الرالي',
+          1.18
+        );
+        for (let i = 0; i < 16; i++) {
+          this.spawnParticle(
+            this.body.rearWheel.worldX,
+            this.body.rearWheel.worldY,
+            -140 - Math.random() * 180,
+            -35 - Math.random() * 90,
+            6,
+            1,
+            i % 2 === 0 ? '#38BDF8' : '#7DD3FC',
+            0.42,
+            180,
+            'nitro'
+          );
+        }
+        callbacks.onPerkTriggered?.('turbo_landing', 'دفعة هبوط!', 'توربو الرالي +18% نيترو');
+      }
+    }
+
+    // Stunt detection (Buggy Eco Climber adds +20% stunt coin bonus)
+    const stuntEvents = updateStuntTracker(
+      this.stunts,
+      this.body.airborne,
+      this.body.angle,
+      simDt,
+      this.body.crashed
+    );
+    if (stuntEvents.length > 0) {
+      let totalBonus = 0;
+      const scaledEvents: StuntEvent[] = stuntEvents.map((ev) => {
+        const scaledCoins =
+          this.stats.stuntBonusMultiplier > 1
+            ? Math.round(ev.bonusCoins * this.stats.stuntBonusMultiplier)
+            : ev.bonusCoins;
+        return { ...ev, bonusCoins: scaledCoins };
+      });
+      if (this.stats.stuntBonusMultiplier > 1) {
+        this.perkFlashTimer = Math.max(this.perkFlashTimer, 1.15);
+      }
+      for (const ev of scaledEvents) {
+        totalBonus += ev.bonusCoins;
+        this.addPopup(
+          this.body.x,
+          this.body.y - 84,
+          ev.label,
+          '#FBBF24',
+          `+${ev.bonusCoins} عملة`,
+          1.15
+        );
+      }
+      this.runCoins += totalBonus;
+      for (let i = 0; i < 16; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 90 + Math.random() * 180;
+        this.spawnParticle(
+          this.body.x,
+          this.body.y - 25,
+          Math.cos(a) * sp,
+          Math.sin(a) * sp - 80,
+          5,
+          1,
+          i % 2 === 0 ? '#FDE047' : '#F59E0B',
+          0.65,
+          360,
+          'coin'
+        );
+      }
+      callbacks.onStuntLanded?.(scaledEvents, this.body.x, this.body.y);
+    }
+
+    // Collect coins & fuel cans
+    if (!this.body.crashed) {
+      this.updateCollectibles(simDt, callbacks);
+    }
+
+    // Track distance
+    if (this.body.x > this.maxX) {
+      this.maxX = this.body.x;
+      this.distanceMeters = Math.max(0, Math.floor((this.maxX - VEHICLE_START_X) / PIXELS_PER_METER));
+    }
+
+    // Best distance ghost flag surpassed celebration
+    if (
+      this.previousBestMeters >= 15 &&
+      !this.passedBestFlag &&
+      !this.body.crashed &&
+      this.distanceMeters > this.previousBestMeters
+    ) {
+      this.passedBestFlag = true;
+      this.addPopup(
+        this.body.x,
+        this.body.y - 95,
+        'رقم قياسي جديد!',
+        '#34D399',
+        `تجاوزت ${this.previousBestMeters}m`,
+        1.2
+      );
+      callbacks.onNewBestPassed?.();
+    }
+
+    // Endless mode: dynamic weather transitions every 320m
+    if (this.gameMode === 'endless' && !this.body.crashed) {
+      const stageIdx = Math.floor(this.distanceMeters / 320);
+      if (stageIdx > this.weatherStageIndex) {
+        this.weatherStageIndex = stageIdx;
+        const startOffset = ENDLESS_WEATHER_CYCLE.indexOf(this.biomeConfig.weatherType);
+        const nextWeather =
+          ENDLESS_WEATHER_CYCLE[((startOffset >= 0 ? startOffset : 0) + stageIdx) % ENDLESS_WEATHER_CYCLE.length];
+        if (nextWeather !== this.activeWeather) {
+          this.activeWeather = nextWeather;
+          this.addPopup(
+            this.body.x,
+            this.body.y - 98,
+            WEATHER_ARABIC_NAMES[nextWeather],
+            '#7DD3FC',
+            'تغيّر الطقس',
+            1.15
+          );
+        }
+      }
+    }
+
+    // Time Attack: countdown timer & glowing Checkpoint Gates (+10s)
+    let timeExpiredEnded = false;
+    if (this.gameMode === 'time_attack' && !this.body.crashed && !this.victoryReached) {
+      for (let i = 0; i < this.terrain.checkpoints.length; i++) {
+        const cp = this.terrain.checkpoints[i];
+        if (!cp.passed && this.body.x >= cp.x) {
+          cp.passed = true;
+          this.checkpointsPassed += 1;
+          this.timeRemaining = Math.min(45, this.timeRemaining + cp.bonusSeconds);
+          this.addPopup(
+            cp.x,
+            this.body.y - 92,
+            `+${cp.bonusSeconds} ثوانٍ!`,
+            '#34D399',
+            `بوابة #${cp.index}`,
+            1.28
+          );
+          for (let k = 0; k < 18; k++) {
+            const a = (k / 18) * Math.PI * 2;
+            const sp = 95 + Math.random() * 145;
+            this.spawnParticle(
+              cp.x,
+              this.body.y - 25,
+              Math.cos(a) * sp,
+              Math.sin(a) * sp - 70,
+              5,
+              1,
+              k % 2 === 0 ? '#34D399' : '#38BDF8',
+              0.65,
+              220,
+              'gem'
+            );
+          }
+          callbacks.onCheckpointPassed?.(cp.bonusSeconds, cp.index);
+        }
+      }
+
+      this.timeRemaining = Math.max(0, this.timeRemaining - dt);
+      if (this.timeRemaining <= 0 && !this.timeExpiredTriggered) {
+        this.timeExpiredTriggered = true;
+        this.gameOverReason = 'time';
+        timeExpiredEnded = true;
+        callbacks.onTimeExpired?.();
+      }
+    }
+
+    // Check stage checkered finish line victory (Stages mode only)
+    if (
+      this.terrain.hasFinishLine &&
+      !this.victoryReached &&
+      !this.body.crashed &&
+      this.body.x >= this.terrain.finishX
+    ) {
+      this.victoryReached = true;
+      this.gameOverReason = 'victory';
+      this.trauma = Math.max(this.trauma, 0.35);
+      this.addPopup(
+        this.terrain.finishX,
+        this.body.y - 98,
+        'خط النهاية!',
+        '#FBBF24',
+        'اكتملت المرحلة بنجاح',
+        1.32
+      );
+      const confettiColors = ['#F59E0B', '#22C55E', '#38BDF8', '#F43F5E', '#FDE047', '#A855F7'];
+      for (let i = 0; i < 46; i++) {
+        const angle = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
+        const speed = 150 + Math.random() * 290;
+        this.spawnParticle(
+          this.terrain.finishX + (Math.random() - 0.5) * 44,
+          this.body.y - 30 - Math.random() * 45,
+          Math.cos(angle) * speed,
+          Math.sin(angle) * speed - 90,
+          6 + Math.random() * 4,
+          3,
+          confettiColors[i % confettiColors.length],
+          1.35 + Math.random() * 0.65,
+          290,
+          'confetti'
+        );
+      }
+      callbacks.onStageVictory?.();
+    }
+
+    // Out-of-fuel coasting countdown
+    let outOfFuelEnded = false;
+    if (!this.body.crashed && !this.victoryReached && !this.timeExpiredTriggered && this.fuel <= 0) {
+      const slowCoast = Math.abs(this.body.vx) < 65;
+      this.outOfFuelTimer += slowCoast ? dt : dt * 0.42;
+      if (this.outOfFuelTimer >= 3.2 && !this.outOfFuelTriggered) {
+        this.outOfFuelTriggered = true;
+        this.gameOverReason = 'fuel';
+        outOfFuelEnded = true;
+        callbacks.onOutOfFuel?.();
+      }
+    } else {
+      this.outOfFuelTimer = 0;
+    }
+
+    // Tire dirt roost, exhaust flames & smoke, and nitro jet
+    this.emitDrivingParticles(simDt, effectiveInput);
+    this.updateParticlesAndPopups(dt);
+
+    // Smooth predictive camera framing
+    const speedLookAhead = Math.max(85, Math.min(240, 115 + this.body.vx * 0.24));
+    const targetCamX = this.body.x + speedLookAhead;
+    const targetCamY = this.body.y - 42 + Math.max(-50, Math.min(55, this.body.vy * 0.08));
+    const speedRatio = Math.min(1, Math.hypot(this.body.vx, this.body.vy) / 760);
+    const targetZoom = this.body.crashed || this.victoryReached ? 1.12 : 1.0 - speedRatio * 0.13;
+
+    const camRate = 1 - Math.exp(-6.5 * dt);
+    this.cameraX += (targetCamX - this.cameraX) * camRate;
+    this.cameraY += (targetCamY - this.cameraY) * camRate;
+    this.cameraZoom += (targetZoom - this.cameraZoom) * (1 - Math.exp(-3.2 * dt));
+
+    return {
+      finishedCrashSlowMo: this.body.crashed && this.crashSlowMoTimer >= 1.15,
+      outOfFuelEnded,
+      timeExpiredEnded,
+      finishedVictory: this.victoryReached && this.victoryCelebrationTimer >= 1.65,
+    };
+  }
+
+  private stepPhysicsSubsteps(dt: number, input: InputState, isIdle: boolean): boolean {
+    const SUBSTEPS = 6;
+    const h = dt / SUBSTEPS;
+    const cfg = this.vehicleConfig;
+    const b = this.body;
+    let crashedThisStep = false;
+
+    // Smooth throttle response
+    const targetThrottle = input.gas ? 1 : input.brake ? -0.7 : 0;
+    b.throttleSmooth += (targetThrottle - b.throttleSmooth) * Math.min(1, dt * 10);
+
+    // Nitro state
+    const wantsNitro =
+      !isIdle &&
+      !b.crashed &&
+      this.equippedGadget === 'nitro' &&
+      input.nitro &&
+      this.fuel > 0 &&
+      b.nitroCharge > 0.04;
+    b.nitroActive = wantsNitro;
+    if (wantsNitro) {
+      b.nitroCharge = Math.max(0, b.nitroCharge - dt * 0.42);
+    } else if (this.equippedGadget === 'nitro') {
+      b.nitroCharge = Math.min(1, b.nitroCharge + dt * this.stats.nitroRechargeRate);
+    }
+
+    for (let s = 0; s < SUBSTEPS; s++) {
+      // Gravity (reduced by Glider Wings OR Peak Rocket built-in Aero Lift when airborne!)
+      const gliderActive =
+        (this.equippedGadget === 'glider' || this.stats.passiveAeroGlide) &&
+        b.airborne &&
+        !b.crashed;
+      const targetGlider = gliderActive ? 1 : 0;
+      b.gliderDeploy += (targetGlider - b.gliderDeploy) * Math.min(1, h * 9);
+      const gravScale = gliderActive ? this.stats.gliderGravityScale : 1.0;
+
+      let fx = 0;
+      let fy = cfg.mass * GRAVITY * gravScale;
+      let torque = 0;
+
+      // Air drag
+      fx -= b.vx * 0.14 * cfg.mass;
+      fy -= b.vy * 0.08 * cfg.mass;
+
+      // Nitro jet thrust along chassis forward vector
+      if (b.nitroActive) {
+        const cos = Math.cos(b.angle);
+        const sin = Math.sin(b.angle);
+        const thrust = this.stats.nitroThrust * cfg.mass;
+        fx += cos * thrust;
+        fy += sin * thrust;
+      }
+
+      // Sync wheel mounts before contact tests
+      this.syncWheelAndHeadWorldPositions(b);
+
+      const cos = Math.cos(b.angle);
+      const sin = Math.sin(b.angle);
+      const downX = -sin;
+      const downY = cos;
+
+      const wheels: WheelState[] = [b.rearWheel, b.frontWheel];
+      let groundedCount = 0;
+
+      for (let wi = 0; wi < 2; wi++) {
+        const w = wheels[wi];
+        const mountX = b.x + w.localMountX * cos - w.localMountY * sin;
+        const mountY = b.y + w.localMountX * sin + w.localMountY * cos;
+
+        // Wheel hub if fully extended at rest
+        const restHubX = mountX + downX * cfg.restSuspension;
+        const restHubY = mountY + downY * cfg.restSuspension;
+
+        // Multi-point terrain sample beneath wheel width for smooth bump response
+        const sampleSpread = w.radius * 0.42;
+        const hC = this.terrain.getSurfaceHeight(restHubX);
+        const hL = this.terrain.getSurfaceHeight(restHubX - sampleSpread);
+        const hR = this.terrain.getSurfaceHeight(restHubX + sampleSpread);
+        const effectiveGroundY = Math.min(hC, (hL + hC + hR) / 3);
+        const norm = this.terrain.getSurfaceNormal(restHubX);
+
+        // Bridge weight sag interaction
+        const bridge = this.terrain.getBridgeAt(restHubX);
+
+        // Vertical projection of strut down axis
+        const strutDownY = Math.max(0.22, downY);
+        const maxHubYAtRest = mountY + downY * cfg.restSuspension;
+        const pen = maxHubYAtRest + w.radius - effectiveGroundY;
+
+        if (pen > 0 && downY > -0.15) {
+          groundedCount++;
+          w.grounded = true;
+          w.normalX = norm.nx;
+          w.normalY = norm.ny;
+
+          // Compress strut length to sit tire cleanly on terrain
+          const neededExtension = cfg.restSuspension - pen / strutDownY;
+          const clampedExt = Math.max(cfg.minSuspension, Math.min(cfg.maxSuspension, neededExtension));
+          w.extensionVel = (clampedExt - w.extension) / h;
+          w.extension = clampedExt;
+
+          const compression = Math.max(0, cfg.restSuspension - clampedExt);
+
+          // Velocity of wheel attachment point on chassis
+          const rx = w.worldX - b.x;
+          const ry = w.worldY - b.y;
+          const vxPt = b.vx - b.omega * ry;
+          const vyPt = b.vy + b.omega * rx;
+
+          // Velocity along upward surface normal (positive = separating, negative = compressing)
+          const vn = vxPt * norm.nx + vyPt * norm.ny;
+
+          // Spring + asymmetric damper (firmer on compression bump, smooth on rebound)
+          const dampCoeff = vn < 0 ? this.stats.damperC * 1.18 : this.stats.damperC * 0.82;
+          let fn = Math.max(0, this.stats.springK * compression - dampCoeff * vn);
+
+          // Hard bump-stop protection if wheel fully compresses past minSuspension
+          const bottomOut = cfg.minSuspension - neededExtension;
+          if (bottomOut > 0) {
+            fn += bottomOut * this.stats.springK * 4.5 + Math.max(0, -vn) * this.stats.damperC * 2.2;
+            // Positional projection safeguard so wheel never clips under steep hills
+            const corr = Math.min(bottomOut * 0.52, 8);
+            b.x += norm.nx * corr;
+            b.y += norm.ny * corr;
+            if (vn < 0) {
+              b.vx -= norm.nx * vn * 0.55;
+              b.vy -= norm.ny * vn * 0.55;
+            }
+          }
+
+          // Apply bridge elastic sag under tire load
+          if (bridge) {
+            bridge.sagOffset = Math.min(18, bridge.sagOffset + fn * h * 0.0045);
+          }
+
+          // Apply normal suspension force to chassis + rotational torque
+          const fnX = norm.nx * fn;
+          const fnY = norm.ny * fn;
+          fx += fnX;
+          fy += fnY;
+          torque += rx * fnY - ry * fnX;
+
+          // Tangent vector along slope pointing right (+x)
+          const tx = -norm.ny;
+          const ty = norm.nx;
+          const vt = vxPt * tx + vyPt * ty;
+
+          // Wheel drive distribution (Rear vs Front based on 4WD upgrade)
+          const driveShare =
+            w.id === 'rear'
+              ? 1 - this.stats.frontDriveRatio
+              : this.stats.frontDriveRatio;
+
+          const rawBiomeGrip = this.biomeConfig.gripMultiplier;
+          const adjustedBiomeGrip =
+            rawBiomeGrip < 1
+              ? 1 - (1 - rawBiomeGrip) * (1 - this.stats.terrainPenaltyResistance)
+              : rawBiomeGrip;
+          const effectiveGrip = this.stats.grip * adjustedBiomeGrip;
+
+          let driveForce = 0;
+          if (!isIdle && !b.crashed) {
+            if (input.gas) {
+              const speedFactor = Math.max(0, 1 - vt / (this.stats.maxSpeed * 1.06));
+              // Extra climbing punch at low speeds
+              const lowEndBoost = vt < 180 ? 1.38 : 1.0;
+              driveForce =
+                this.stats.torque * driveShare * effectiveGrip * lowEndBoost * (0.25 + 0.75 * speedFactor);
+              w.angularVel += (driveForce / Math.max(12, w.radius)) * h * 0.48;
+            } else if (input.brake) {
+              if (vt > 32) {
+                // Strong braking force
+                driveForce = -Math.min(vt * 16, this.stats.torque * 0.95 * effectiveGrip) * 0.6;
+              } else {
+                // Controlled reverse gear
+                const revFactor = Math.max(0, 1 - Math.abs(vt) / (this.stats.maxSpeed * 0.42));
+                driveForce = -this.stats.torque * 0.55 * driveShare * effectiveGrip * revFactor;
+              }
+            } else {
+              // Natural rolling resistance (gentle coasting, stops cleanly on idle)
+              driveForce = -vt * (isIdle ? 4.5 : 0.48) * cfg.mass;
+            }
+          } else {
+            // Parking brake on title screen or post-crash friction
+            driveForce = -vt * (isIdle ? 7.5 : 2.2) * cfg.mass;
+          }
+
+          // Cap tangential traction by Coulomb friction proportional to load & tire grip
+          const maxTraction = (fn * 1.15 + 260) * effectiveGrip;
+          const clampedDrive = Math.max(-maxTraction, Math.min(maxTraction, driveForce));
+
+          fx += tx * clampedDrive;
+          fy += ty * clampedDrive;
+          // Mild reaction torque at tire contact patch
+          torque += (rx * (ty * clampedDrive) - ry * (tx * clampedDrive)) * 0.14;
+
+          // Match wheel spin cleanly to ground speed + slight throttle slip for visual punch
+          const targetAngVel = vt / w.radius + (input.gas && !b.crashed ? 3.5 * driveShare : 0);
+          w.angularVel += (targetAngVel - w.angularVel) * Math.min(1, h * 26);
+          w.skid = Math.abs(w.angularVel * w.radius - vt) / 200;
+        } else {
+          w.grounded = false;
+          w.skid = 0;
+          // Spring extends wheel smoothly back to rest length when airborne
+          const extErr = cfg.restSuspension - w.extension;
+          w.extensionVel += (extErr * 68 - w.extensionVel * 11) * h;
+          w.extension = Math.max(
+            cfg.minSuspension,
+            Math.min(cfg.maxSuspension, w.extension + w.extensionVel * h)
+          );
+
+          // Freewheel spin in air under gas/brake
+          if (!isIdle && !b.crashed) {
+            if (input.gas) {
+              w.angularVel = Math.min(48, w.angularVel + 45 * h);
+            } else if (input.brake) {
+              w.angularVel = Math.max(-28, w.angularVel - 45 * h);
+            } else {
+              w.angularVel *= Math.exp(-1.5 * h);
+            }
+          } else {
+            w.angularVel *= Math.exp(-3 * h);
+          }
+        }
+
+        w.spinAngle += w.angularVel * h;
+      }
+
+      b.airborne = groundedCount === 0;
+
+      // Two-button pitch & wheelie torque (exact Hill Climb Racing feel!)
+      if (!isIdle && !b.crashed) {
+        if (b.airborne) {
+          // Mid-air: Gas pitches nose UP / backward (counter-clockwise -> negative omega)
+          // Brake pitches nose DOWN / forward (clockwise -> positive omega)
+          if (input.gas) {
+            torque -= cfg.airPitchStrength * cfg.inertia;
+          }
+          if (input.brake) {
+            torque += cfg.airPitchStrength * cfg.inertia;
+          }
+        } else {
+          // Grounded: Gas adds authentic wheelie nose-up pitch (progressive anti-backflip taper on steep hills)
+          if (input.gas) {
+            const wheelieTaper = b.angle < -0.58 ? 0 : b.angle < -0.42 ? 0.25 : 1.0;
+            torque -= cfg.wheelieStrength * wheelieTaper * cfg.inertia;
+          }
+          if (input.brake) {
+            torque += cfg.wheelieStrength * 0.72 * cfg.inertia;
+          }
+        }
+      }
+
+      // Angular damping (enhanced when Glider Wings are deployed in air!)
+      const angDamp =
+        (b.airborne ? 1.35 + (gliderActive ? this.stats.gliderDamping : 0) : 3.2) * cfg.inertia;
+      torque -= b.omega * angDamp;
+
+      // Integrate rigid body
+      b.vx += (fx / cfg.mass) * h;
+      b.vy += (fy / cfg.mass) * h;
+      b.omega += (torque / cfg.inertia) * h;
+
+      // Clamp extreme angular velocity for smooth playability
+      b.omega = Math.max(-7.8, Math.min(7.8, b.omega));
+
+      b.x += b.vx * h;
+      b.y += b.vy * h;
+      b.angle += b.omega * h;
+
+      // Keep car from reversing behind starting hillside wall
+      if (b.x < -75) {
+        b.x = -75;
+        if (b.vx < 0) b.vx = 0;
+      }
+
+      // Chassis bumper & belly protection (prevents clipping through sharp crests)
+      const cos2 = Math.cos(b.angle);
+      const sin2 = Math.sin(b.angle);
+      const hullPoints = [
+        { lx: -cfg.chassisWidth * 0.44, ly: 6 },
+        { lx: 0, ly: 10 },
+        { lx: cfg.chassisWidth * 0.44, ly: 6 },
+      ];
+      for (const pt of hullPoints) {
+        const px = b.x + pt.lx * cos2 - pt.ly * sin2;
+        const py = b.y + pt.lx * sin2 + pt.ly * cos2;
+        const gy = this.terrain.getSurfaceHeight(px);
+        if (py > gy) {
+          const pen = py - gy;
+          b.y -= pen * 0.85;
+          if (b.vy > 0) b.vy *= 0.45;
+          b.vx *= 0.92;
+        }
+      }
+
+      // Driver head bob spring physics
+      const headTargetAngle = Math.max(-0.5, Math.min(0.5, -b.omega * 0.14 - (b.vx * 0.00025)));
+      b.headBobVel += ((headTargetAngle - b.headBobAngle) * 65 - b.headBobVel * 9) * h;
+      b.headBobAngle += b.headBobVel * h;
+
+      this.syncWheelAndHeadWorldPositions(b);
+
+      // Driver Head / Roof Crash Detection (skipped while Revive Shield is active)
+      if (!isIdle && !b.crashed && this.shieldTimer <= 0) {
+        const headGroundY = this.terrain.getSurfaceHeight(b.headWorldX);
+        const headRadius = 11;
+        const headPen = b.headWorldY + headRadius - headGroundY;
+
+        const roofX = b.x - cfg.roofLocalY * sin2;
+        const roofY = b.y + cfg.roofLocalY * cos2;
+        const roofGroundY = this.terrain.getSurfaceHeight(roofX);
+        const roofPen = roofY + 6 - roofGroundY;
+
+        const isInverted = Math.cos(b.angle) < -0.18;
+        if (isInverted && groundedCount === 0 && Math.abs(b.vx) < 160) {
+          b.upsideDownTimer += h;
+        } else if (!isInverted) {
+          b.upsideDownTimer = Math.max(0, b.upsideDownTimer - h * 2);
+        }
+
+        const headImpactValid =
+          headPen > 2 &&
+          (Math.cos(b.angle) < 0.35 || (Math.cos(b.angle) < 0.65 && b.vy > 180));
+        if (headImpactValid || (roofPen > 4 && isInverted)) {
+          // Bounce roof/head cleanly out of ground so it doesn't clip during crash slow-mo
+          const push = Math.max(headPen, roofPen, 0);
+          b.y -= push * 0.9;
+          if (b.vy > 0) b.vy = -b.vy * 0.28;
+          b.vx *= 0.55;
+          b.omega *= 0.4;
+          b.crashed = true;
+          crashedThisStep = true;
+        } else if (b.upsideDownTimer >= 1.55) {
+          b.crashed = true;
+          crashedThisStep = true;
+        }
+      } else if (b.crashed) {
+        // Keep crashed chassis above ground during slow-motion tumble
+        const headGroundY = this.terrain.getSurfaceHeight(b.headWorldX);
+        if (b.headWorldY + 12 > headGroundY) {
+          b.y -= b.headWorldY + 12 - headGroundY;
+          if (b.vy > 0) b.vy = -b.vy * 0.2;
+          b.vx *= 0.88;
+        }
+      }
+    }
+
+    // Update live Speed & RPM readouts (scaled to vehicle top-speed cap)
+    const speedPx = Math.hypot(b.vx, b.vy);
+    b.speedKmh = Math.min(this.stats.maxSpeedKmhCap, Math.round((speedPx / PIXELS_PER_METER) * 3.6));
+    const wheelRpm =
+      Math.max(Math.abs(b.rearWheel.angularVel), Math.abs(b.frontWheel.angularVel)) / 32;
+    const targetRpm = b.crashed
+      ? 0
+      : Math.max(0.14, Math.min(1, 0.14 + wheelRpm * 0.65 + (input.gas ? 0.24 : 0) + (b.nitroActive ? 0.22 : 0)));
+    b.rpm += (targetRpm - b.rpm) * Math.min(1, dt * 11);
+
+    return crashedThisStep;
+  }
+
+  private updateCollectibles(dt: number, callbacks: PhysicsCallbacks): void {
+    const b = this.body;
+    const pickupRadius = this.vehicleConfig.chassisWidth * 0.52;
+    const magnetRadius = this.stats.magnetRadius;
+
+    // Coins
+    for (let i = 0; i < this.terrain.coins.length; i++) {
+      const c = this.terrain.coins[i];
+      if (c.collected) continue;
+      if (c.x < b.x - 420) continue;
+      if (c.x > b.x + 480) break;
+
+      const dx = b.x - c.x;
+      const dy = b.y - c.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Magnet gadget attraction
+      if (magnetRadius > 0 && dist < magnetRadius) {
+        c.magnetized = true;
+      }
+      if (c.magnetized && dist > 1) {
+        const pullSpeed = 520 + (magnetRadius - Math.min(magnetRadius, dist)) * 1.4;
+        c.x += (dx / dist) * pullSpeed * dt;
+        c.y += (dy / dist) * pullSpeed * dt;
+      }
+
+      if (dist < pickupRadius) {
+        c.collected = true;
+        this.runCoins += c.value;
+        this.coinStreak = Math.min(14, this.coinStreak + 1);
+        this.coinStreakTimer = 0.85;
+        this.addPopup(c.x, c.y - 14, `+${c.value}`, '#FDE047', undefined, c.value >= 100 ? 1.1 : 0.9);
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + Math.random() * 0.5;
+          this.spawnParticle(
+            c.x,
+            c.y,
+            Math.cos(a) * (65 + Math.random() * 70),
+            Math.sin(a) * (65 + Math.random() * 70) - 45,
+            3.5,
+            0.5,
+            '#FDE047',
+            0.38,
+            260,
+            'coin'
+          );
+        }
+        callbacks.onCoinPickup?.(c.value, c.x, c.y, this.coinStreak);
+      }
+    }
+
+    // Fuel Cans
+    for (let i = 0; i < this.terrain.fuelCans.length; i++) {
+      const f = this.terrain.fuelCans[i];
+      if (f.collected) continue;
+      if (f.x < b.x - 320) continue;
+      if (f.x > b.x + 320) break;
+
+      const dist = Math.hypot(b.x - f.x, b.y - f.y);
+      if (dist < pickupRadius + 14) {
+        f.collected = true;
+        this.fuel = this.maxFuel;
+        this.outOfFuelTimer = 0;
+        this.fuelCansCollected += 1;
+        this.addPopup(f.x, f.y - 26, '+وقود', '#34D399', 'خزان ممتلئ', 1.15);
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          this.spawnParticle(
+            f.x,
+            f.y,
+            Math.cos(a) * (75 + Math.random() * 90),
+            Math.sin(a) * (75 + Math.random() * 90) - 55,
+            4.5,
+            1,
+            k % 2 === 0 ? '#34D399' : '#F87171',
+            0.55,
+            240,
+            'fuel'
+          );
+        }
+        callbacks.onFuelPickup?.(f.x, f.y);
+      }
+    }
+
+    // Rare Gems
+    for (let i = 0; i < this.terrain.gems.length; i++) {
+      const g = this.terrain.gems[i];
+      if (g.collected) continue;
+      if (g.x < b.x - 360) continue;
+      if (g.x > b.x + 360) break;
+
+      const dist = Math.hypot(b.x - g.x, b.y - g.y);
+      if (dist < pickupRadius + 16) {
+        g.collected = true;
+        this.runGems += 1;
+        this.addPopup(g.x, g.y - 26, '+1 جوهرة', '#22D3EE', 'جوهرة نادرة!', 1.22);
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          this.spawnParticle(
+            g.x,
+            g.y,
+            Math.cos(a) * (85 + Math.random() * 110),
+            Math.sin(a) * (85 + Math.random() * 110) - 65,
+            4.5,
+            1,
+            k % 2 === 0 ? '#22D3EE' : '#E0F2FE',
+            0.62,
+            210,
+            'gem'
+          );
+        }
+        callbacks.onGemPickup?.(g.x, g.y);
+      }
+    }
+  }
+
+  private emitDrivingParticles(dt: number, input: InputState): void {
+    const b = this.body;
+    const cfg = this.vehicleConfig;
+    const cos = Math.cos(b.angle);
+    const sin = Math.sin(b.angle);
+
+    // Exhaust smoke + high-RPM orange exhaust flame bursts
+    this.exhaustTimer += dt * (input.gas ? 3.1 : 1.0);
+    if (this.exhaustTimer > 0.12 && !b.crashed && this.fuel > 0) {
+      this.exhaustTimer = 0;
+      const exX = b.x - cfg.chassisWidth * 0.48 * cos - 6 * sin;
+      const exY = b.y - cfg.chassisWidth * 0.48 * sin + 6 * cos;
+      this.spawnParticle(
+        exX,
+        exY,
+        b.vx * 0.25 - cos * (55 + Math.random() * 40),
+        b.vy * 0.25 - sin * 35 - 18 - Math.random() * 20,
+        4.5 + (input.gas ? 3 : 0),
+        16,
+        'rgba(215, 224, 232, 0.42)',
+        0.58,
+        -35,
+        'smoke'
+      );
+      if (input.gas && b.rpm > 0.72 && !b.nitroActive) {
+        const isRocket = cfg.id === 'peak_rocket';
+        this.spawnParticle(
+          exX,
+          exY,
+          b.vx * 0.2 - cos * (150 + Math.random() * 90),
+          b.vy * 0.2 - sin * (150 + Math.random() * 90),
+          isRocket ? 7.5 : 6.5,
+          1,
+          isRocket
+            ? Math.random() > 0.45
+              ? '#22D3EE'
+              : '#7DD3FC'
+            : Math.random() > 0.45
+              ? '#F97316'
+              : '#FDE047',
+          0.16,
+          0,
+          'nitro'
+        );
+      }
+    }
+
+    // Nitro jet flame
+    if (b.nitroActive) {
+      const exX = b.x - cfg.chassisWidth * 0.52 * cos;
+      const exY = b.y - cfg.chassisWidth * 0.52 * sin;
+      for (let i = 0; i < 3; i++) {
+        this.spawnParticle(
+          exX + (Math.random() - 0.5) * 7,
+          exY + (Math.random() - 0.5) * 7,
+          b.vx * 0.2 - cos * (270 + Math.random() * 150),
+          b.vy * 0.2 - sin * (270 + Math.random() * 150) + (Math.random() - 0.5) * 44,
+          7.5 + Math.random() * 4.5,
+          1,
+          i === 0 ? '#38BDF8' : i === 1 ? '#7DD3FC' : '#FBBF24',
+          0.22 + Math.random() * 0.1,
+          0,
+          'nitro'
+        );
+      }
+    }
+
+    // Wheel gravel/sand/snow/mud spray
+    this.dirtTimer += dt;
+    if (this.dirtTimer > 0.038) {
+      this.dirtTimer = 0;
+      const wheels = [b.rearWheel, b.frontWheel];
+      for (const w of wheels) {
+        if (w.grounded && (Math.abs(b.vx) > 85 || (input.gas && w.skid > 0.2))) {
+          const kick = Math.min(1.2, Math.abs(b.vx) / 360 + w.skid * 0.45);
+          if (Math.random() < 0.52 + kick * 0.35) {
+            const kickPrimary =
+              this.terrain.biomeId === 'desert' || this.terrain.biomeId === 'baghdad'
+                ? '#E0A952'
+                : this.terrain.biomeId === 'snow' || this.activeWeather === 'snow'
+                  ? '#E8F4FD'
+                  : this.terrain.biomeId === 'dubai'
+                    ? '#64748B'
+                    : this.terrain.biomeId === 'forest'
+                      ? '#46352A'
+                      : '#7C4D30';
+            const kickSecondary =
+              this.terrain.biomeId === 'desert' || this.terrain.biomeId === 'baghdad'
+                ? '#C67B39'
+                : this.terrain.biomeId === 'snow' || this.activeWeather === 'snow'
+                  ? '#BFD9EC'
+                  : this.terrain.biomeId === 'dubai'
+                    ? '#D4A55B'
+                    : this.terrain.biomeId === 'forest'
+                      ? '#2F6846'
+                      : '#588B38';
+            this.spawnParticle(
+              w.worldX - w.normalY * w.radius * 0.3,
+              w.worldY + w.radius * 0.85,
+              -b.vx * (0.3 + Math.random() * 0.22) + (Math.random() - 0.5) * 60,
+              -52 - Math.random() * 105 * kick,
+              3 + Math.random() * 3.5,
+              0.8,
+              Math.random() > 0.35 ? kickPrimary : kickSecondary,
+              0.36 + Math.random() * 0.24,
+              490,
+              'dirt'
+            );
+          }
+        }
+      }
+    }
+  }
+
+  private updateParticlesAndPopups(dt: number): void {
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      const p = this.particles[i];
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        continue;
+      }
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.alpha = 1 - p.life / p.maxLife;
+    }
+
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pop = this.popups[i];
+      pop.life += dt;
+      pop.y += pop.vy * dt;
+      pop.vy *= Math.exp(-2.2 * dt);
+      if (pop.life >= pop.maxLife) {
+        this.popups.splice(i, 1);
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "./",
+  "name": "قمة السرعة - Peak Racer",
+  "short_name": "قمة السرعة",
+  "description": "لعبة سباق تسلق التلال الفيزيائية بتقنية 2.5D مع 7 عوالم عربية وعالمية، ترقيات الكراج، ومنظور قمرة القيادة.",
+  "lang": "ar",
+  "dir": "rtl",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "start_url": "./",
+  "scope": "./",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "categories": ["games", "racing"],
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

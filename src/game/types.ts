@@ -1,0 +1,373 @@
+export type GamePhase = 'title' | 'playing' | 'paused' | 'crashing' | 'gameover';
+
+export type BiomeId =
+  | 'highlands'
+  | 'desert'
+  | 'baghdad'
+  | 'forest'
+  | 'dubai'
+  | 'kurdistan'
+  | 'snow';
+
+export type GameMode = 'stages' | 'endless' | 'time_attack';
+
+export type VehicleId = 'buggy' | 'rally' | 'monster' | 'desert_beast' | 'peak_rocket';
+
+export type UpgradeKey = 'engine' | 'suspension' | 'tires' | 'fuel' | 'awd';
+
+export type GadgetId = 'nitro' | 'magnet' | 'glider';
+
+export type GameOverReason = 'flipped' | 'fuel' | 'time' | 'victory';
+
+export type CameraViewMode = 'side' | 'cockpit';
+
+export type GraphicsQuality = 'high' | 'medium' | 'low';
+
+export type ControlSize = 'standard' | 'large';
+
+export interface GameSettings {
+  sfxVolume: number; // 0..1
+  graphicsQuality: GraphicsQuality;
+  screenShake: boolean;
+  controlSize: ControlSize;
+  defaultCamera: CameraViewMode;
+}
+
+export interface RenderOptions {
+  graphicsQuality: GraphicsQuality;
+  screenShake: boolean;
+}
+
+export type WeatherKind = 'dust' | 'rain' | 'snow' | 'clear';
+
+export interface BiomeConfig {
+  id: BiomeId;
+  stageNumber: number;
+  name: string;
+  subtitle: string;
+  stageLengthMeters: number;
+  completionBonus: number;
+  completionGems: number;
+  gripMultiplier: number;
+  difficultyBias: number; // 0..0.45 extra slope/crest challenge for later cities
+  skyTop: string;
+  skyMid: string;
+  skyHorizon: string;
+  sunColor: string;
+  sunGlow: string;
+  sunYRatio: number;
+  sunXRatio: number;
+  farMountain: string;
+  midMountain: string;
+  nearRidge: string;
+  fogColor: string;
+  fogAlpha: number;
+  grassTop: string;
+  grassHighlight: string;
+  grassShadow: string;
+  dirtTop: string;
+  dirtMid: string;
+  dirtDeep: string;
+  rockColor: string;
+  treeFar: string;
+  treeNear: string;
+  weatherType: WeatherKind;
+  headlightsOn: boolean;
+  accentHex: string;
+  bridgeStyle: 'wood' | 'stone' | 'highway';
+}
+
+export interface MilestoneConfig {
+  id: string;
+  title: string;
+  description: string;
+  rewardCoins: number;
+  rewardGems: number;
+  targetType: 'distance' | 'stages';
+  targetValue: number;
+}
+
+export type VehiclePerkId =
+  | 'eco_climber'
+  | 'turbo_landing'
+  | 'terrain_crusher'
+  | 'gold_rollcage'
+  | 'aero_jet';
+
+export interface VehiclePerkConfig {
+  id: VehiclePerkId;
+  name: string;
+  shortLabel: string;
+  description: string;
+  accentColor: string;
+}
+
+export interface VehicleConfig {
+  id: VehicleId;
+  name: string;
+  tagline: string;
+  perk: VehiclePerkConfig;
+  cost: number;
+  gemCost: number;
+  exclusiveTier?: 'pro_bundle' | 'pro_gems';
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  chassisWidth: number;
+  chassisHeight: number;
+  wheelBaseHalf: number;
+  rearWheelRadius: number;
+  frontWheelRadius: number;
+  mountOffsetY: number;
+  restSuspension: number;
+  minSuspension: number;
+  maxSuspension: number;
+  mass: number;
+  inertia: number;
+  baseTorque: number;
+  baseMaxSpeed: number;
+  baseSpringK: number;
+  baseDamperC: number;
+  baseGrip: number;
+  baseFuelSeconds: number;
+  airPitchStrength: number;
+  wheelieStrength: number;
+  driverHeadLocalX: number;
+  driverHeadLocalY: number;
+  roofLocalY: number;
+}
+
+export interface UpgradeLevels {
+  engine: number;
+  suspension: number;
+  tires: number;
+  fuel: number;
+  awd: number;
+}
+
+export interface GadgetConfig {
+  id: GadgetId;
+  name: string;
+  shortLabel: string;
+  description: string;
+  unlockCost: number;
+  maxLevel: number;
+  accentColor: string;
+}
+
+export interface SaveData {
+  coins: number;
+  gems: number;
+  bestDistance: number;
+  bestEndlessDistance: number;
+  bestTimeAttackDistance: number;
+  bestByBiome: Record<BiomeId, number>;
+  selectedBiome: BiomeId;
+  selectedMode: GameMode;
+  unlockedBiomes: BiomeId[];
+  completedBiomes: BiomeId[];
+  selectedVehicle: VehicleId;
+  unlockedVehicles: VehicleId[];
+  upgrades: Record<VehicleId, UpgradeLevels>;
+  equippedGadget: GadgetId;
+  unlockedGadgets: GadgetId[];
+  gadgetLevels: Record<GadgetId, number>;
+  lastDailyClaimDate: string | null;
+  dailyStreak: number;
+  claimedMilestones: string[];
+  removeAdsOwned: boolean;
+  muted: boolean;
+  settings: GameSettings;
+}
+
+export interface InputState {
+  gas: boolean;
+  brake: boolean;
+  nitro: boolean;
+}
+
+export interface WheelState {
+  id: 'rear' | 'front';
+  localMountX: number;
+  localMountY: number;
+  radius: number;
+  extension: number;
+  extensionVel: number;
+  worldX: number;
+  worldY: number;
+  spinAngle: number;
+  angularVel: number;
+  grounded: boolean;
+  normalX: number;
+  normalY: number;
+  skid: number;
+}
+
+export interface VehicleBody {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  omega: number;
+  rearWheel: WheelState;
+  frontWheel: WheelState;
+  headWorldX: number;
+  headWorldY: number;
+  headBobAngle: number;
+  headBobVel: number;
+  rpm: number; // 0..1 normalized
+  speedKmh: number;
+  throttleSmooth: number;
+  airborne: boolean;
+  nitroActive: boolean;
+  nitroCharge: number; // 0..1
+  gliderDeploy: number; // 0..1
+  upsideDownTimer: number;
+  crashed: boolean;
+}
+
+export interface CoinEntity {
+  id: number;
+  x: number;
+  y: number;
+  baseY: number;
+  value: 5 | 25 | 100 | 500;
+  collected: boolean;
+  magnetized: boolean;
+  phase: number;
+}
+
+export interface GemEntity {
+  id: number;
+  x: number;
+  y: number;
+  baseY: number;
+  collected: boolean;
+  phase: number;
+}
+
+export interface CheckpointGate {
+  id: number;
+  index: number;
+  x: number;
+  meters: number;
+  bonusSeconds: number;
+  passed: boolean;
+}
+
+export interface FuelCanEntity {
+  id: number;
+  x: number;
+  y: number;
+  collected: boolean;
+  bobPhase: number;
+}
+
+export interface BridgeSpan {
+  id: number;
+  startX: number;
+  endX: number;
+  startY: number;
+  endY: number;
+  valleyDepth: number;
+  sagOffset: number;
+}
+
+export interface TerrainProp {
+  x: number;
+  type: 'pine' | 'bush' | 'rock' | 'chevron' | 'flower' | 'cactus' | 'palm' | 'lamp' | 'arch';
+  scale: number;
+  seed: number;
+}
+
+export interface FloatingPopup {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  subtext?: string;
+  color: string;
+  life: number;
+  maxLife: number;
+  scale: number;
+  screenSpace?: boolean;
+}
+
+export interface Particle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  endSize: number;
+  alpha: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  kind: 'dirt' | 'smoke' | 'spark' | 'nitro' | 'coin' | 'fuel' | 'leaf' | 'confetti' | 'gem';
+}
+
+export interface StuntEvent {
+  type: 'frontflip' | 'backflip' | 'bigair';
+  label: string;
+  bonusCoins: number;
+  count: number;
+}
+
+export interface RunSummary {
+  reason: GameOverReason;
+  gameMode: GameMode;
+  distance: number;
+  isNewBest: boolean;
+  bestDistance: number;
+  coinsEarned: number;
+  gemsEarned: number;
+  stuntBonusCoins: number;
+  flipsCount: number;
+  bigAirCount: number;
+  fuelCansCollected: number;
+  checkpointsPassed: number;
+  vehicleId: VehicleId;
+  biomeId: BiomeId;
+  stageCleared: boolean;
+  completionBonus: number;
+  completionGems: number;
+  unlockedNextBiome: BiomeId | null;
+  revivesUsed: number;
+  reviveGemCost: number;
+}
+
+export interface HudSnapshot {
+  gameMode: GameMode;
+  distance: number;
+  bestDistance: number;
+  previousBest: number;
+  stageLength: number;
+  stageName: string;
+  runCoins: number;
+  totalCoins: number;
+  runGems: number;
+  totalGems: number;
+  fuelRatio: number; // 0..1
+  lowFuel: boolean;
+  outOfFuelCoasting: boolean;
+  timeRemaining: number; // seconds (Time Attack)
+  lowTime: boolean;
+  nextCheckpointMeters: number;
+  checkpointsPassed: number;
+  shieldActive: boolean;
+  activeWeather: WeatherKind;
+  speedKmh: number;
+  rpm: number; // 0..1
+  nitroCharge: number; // 0..1
+  nitroActive: boolean;
+  airTime: number;
+  vehiclePerkName: string;
+  vehiclePerkAccent: string;
+  vehiclePerkFlashing: boolean;
+  vehiclePerkCharges: number | null;
+  stuntBanner: { label: string; bonus: string; id: number } | null;
+}

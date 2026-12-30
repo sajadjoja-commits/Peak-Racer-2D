@@ -1,11 +1,62 @@
-<div align="center">
+# قمة السرعة — Peak Racer (`peak-racer-2d`)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+2.5D physics-based hill-climbing racing game built with React, TypeScript, Vite, and HTML5 Canvas — ready for both **Capacitor (offline Android APK/AAB)** and **PWABuilder (web-to-APK)**.
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## 1. Local Development & Web Production Build
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+```bash
+# Install dependencies
+npm install
 
-</div>
+# Run local dev server (http://localhost:3000)
+npm run dev
+
+# Build production web bundle into ./dist (uses base: './' for Android WebView)
+npm run build
+```
+
+---
+
+## 2. Package Offline Android APK / AAB with Capacitor
+
+`capacitor.config.json` is pre-configured with `appId: "com.peakracer.game"`, `appName: "قمة السرعة"`, `webDir: "dist"`, and `android.backgroundColor: "#0f172a"`.
+
+```bash
+# 1. Install Capacitor packages
+npm install @capacitor/core @capacitor/android
+npm install -D @capacitor/cli
+
+# 2. Build the production web bundle
+npm run build
+
+# 3. Initialize Capacitor (skip if keeping the pre-configured capacitor.config.json)
+npx cap init "قمة السرعة" com.peakracer.game --web-dir dist
+
+# 4. Add the Android native project
+npx cap add android
+
+# 5. Sync web assets into Android (run this after any future code change)
+npm run cap:sync
+# or: npm run build && npx cap sync android
+
+# 6. Open in Android Studio to generate a signed APK or Google Play AAB
+npx cap open android
+```
+
+Inside **Android Studio**:
+- **Debug APK:** `Build > Build Bundle(s) / APK(s) > Build APK(s)`
+- **Release AAB (Google Play):** `Build > Generate Signed Bundle / APK > Android App Bundle`
+- **Recommended Orientation Lock:** Set `android:screenOrientation="sensorLandscape"` on `<activity>` inside `android/app/src/main/AndroidManifest.xml` for locked landscape gameplay.
+
+---
+
+## 3. Package Web-to-APK with PWABuilder
+
+This project includes `public/manifest.json`, `192x192` / `512x512` / maskable PNG icons in `public/assets/`, and an offline Service Worker (`public/sw.js`) registered automatically in production web builds.
+
+1. Deploy the built `dist/` folder to any HTTPS static host (e.g., **Netlify**, **Vercel**, or **Cloudflare Pages**).
+2. Open [https://www.pwabuilder.com](https://www.pwabuilder.com) and enter your deployed HTTPS URL.
+3. Verify the **Manifest** (`fullscreen`, `landscape`, `192x192` & `512x512` icons) and **Service Worker** checks pass.
+4. Click **Package for Stores > Android** to download your ready-to-install APK / Play Store AAB bundle.

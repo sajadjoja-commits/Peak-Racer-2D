@@ -1,0 +1,5554 @@
+import { CockpitRenderer } from './cockpitRenderer';
+import { BIOMES, VEHICLES } from './progression';
+import { GameSimulation } from './physics';
+import { PIXELS_PER_METER } from './terrain';
+import type {
+  BiomeConfig,
+  BiomeId,
+  BridgeSpan,
+  CameraViewMode,
+  RenderOptions,
+  VehicleBody,
+  VehicleConfig,
+  VehicleId,
+  WheelState,
+} from './types';
+
+interface WeatherParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+  phase: number;
+  kind: 'mote' | 'leaf' | 'streak';
+}
+
+interface CloudPuff {
+  ox: number;
+  oy: number;
+  rx: number;
+  ry: number;
+}
+
+interface CloudCluster {
+  x: number;
+  y: number;
+  scale: number;
+  speed: number;
+  alpha: number;
+  puffs: CloudPuff[];
+}
+
+interface ScarfNode {
+  x: number;
+  y: number;
+}
+
+interface BiomePatterns {
+  soil: CanvasPattern | null;
+  subsoil: CanvasPattern | null;
+  grass: CanvasPattern | null;
+}
+
+function mixHex(hexA: string, hexB: string, t: number): string {
+  const clampT = Math.max(0, Math.min(1, t));
+  const parse = (h: string) => {
+    const clean = h.replace('#', '');
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  };
+  const [r1, g1, b1] = parse(hexA);
+  const [r2, g2, b2] = parse(hexB);
+  const r = Math.round(r1 + (r2 - r1) * clampT);
+  const g = Math.round(g1 + (g2 - g1) * clampT);
+  const b = Math.round(b1 + (b2 - b1) * clampT);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function hash2D(a: number, b: number): number {
+  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+interface VisualFxPuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  endSize: number;
+  color: string;
+  alpha: number;
+  kind: 'exhaust' | 'mud' | 'pebble' | 'dust' | 'spark';
+}
+
+interface ImpactDustRing {
+  x: number;
+  y: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+  maxRx: number;
+  color: string;
+}
+
+interface SkyBird {
+  x: number;
+  y: number;
+  speed: number;
+  scale: number;
+  flapPhase: number;
+  flapRate: number;
+}
+
+export class GameRenderer {
+  private weather: WeatherParticle[] = [];
+  private clouds: CloudCluster[] = [];
+  private birds: SkyBird[] = [];
+  private skyCache: HTMLCanvasElement | null = null;
+  private skyCacheKey = '';
+  private mistCache = new Map<BiomeId, HTMLCanvasElement>();
+  private patternCache = new Map<BiomeId, BiomePatterns>();
+  private scarfNodes: ScarfNode[] = [];
+  private scarfInitialized = false;
+  private fxPuffs: VisualFxPuff[] = [];
+  private impactRings: ImpactDustRing[] = [];
+  private exhaustCooldown = 0;
+  private mudCooldown = 0;
+  private airborneTimer = 0;
+  private prevRearGrounded = true;
+  private prevFrontGrounded = true;
+  private prevBodyVx = 0;
+  private prevBodyVy = 0;
+  private landingShake = 0;
+  private rearFlapAngle = 0;
+  private frontFlapAngle = 0;
+  private rearFlapVel = 0;
+  private frontFlapVel = 0;
+  private prevRearComp = 0;
+  private prevFrontComp = 0;
+  private cockpitRenderer = new CockpitRenderer();
+  private cockpitBlend = 0;
+
+  constructor() {
+    for (let i = 0; i < 6; i++) {
+      this.birds.push({
+        x: 0.14 + (i * 0.16) + (i % 2) * 0.03,
+        y: 0.12 + (i % 3) * 0.048 + (i > 3 ? 0.03 : 0),
+        speed: 0.014 + (i % 3) * 0.0045,
+        scale: 0.72 + (i % 3) * 0.22,
+        flapPhase: i * 1.15,
+        flapRate: 4.4 + (i % 3) * 0.75,
+      });
+    }
+
+    for (let i = 0; i < 72; i++) {
+      const kind: WeatherParticle['kind'] =
+        i % 9 === 0 ? 'streak' : i % 5 === 0 ? 'leaf' : 'mote';
+      this.weather.push({
+        x: Math.random(),
+        y: Math.random(),
+        vx: -0.05 - Math.random() * 0.12,
+        vy: 0.08 + Math.random() * 0.22,
+        size: kind === 'streak' ? 28 + Math.random() * 44 : 1.6 + Math.random() * 2.8,
+        alpha: kind === 'streak' ? 0.14 + Math.random() * 0.12 : 0.25 + Math.random() * 0.5,
+        phase: Math.random() * Math.PI * 2,
+        kind,
+      });
+    }
+
+    // Build rich sculpted multi-puff cumulus cloud clusters
+    for (let i = 0; i < 8; i++) {
+      const seed = i + 1;
+      const puffCount = 5 + (i % 3);
+      const puffs: CloudPuff[] = [];
+      for (let p = 0; p < puffCount; p++) {
+        const frac = puffCount > 1 ? p / (puffCount - 1) - 0.5 : 0;
+        const arch = 1 - Math.abs(frac) * 1.45;
+        puffs.push({
+          ox: frac * (115 + (i % 3) * 28),
+          oy: -arch * (18 + hash2D(seed, p) * 14) + 6,
+          rx: 28 + arch * 26 + hash2D(p, seed * 3) * 12,
+          ry: 16 + arch * 16 + hash2D(seed * 7, p) * 7,
+        });
+      }
+      this.clouds.push({
+        x: (i / 8) * 1.45,
+        y: 0.065 + (i % 4) * 0.058,
+        scale: 0.78 + (i % 3) * 0.24,
+        speed: 0.0032 + (i % 3) * 0.0022,
+        alpha: 0.76 + (i % 3) * 0.07,
+        puffs,
+      });
+    }
+  }
+
+  /**
+   * Generates tileable procedural offscreen canvas grain/noise textures per biome
+   * so soil, rocky subsoil, and turf read like hand-painted stylized game art.
+   */
+  private ensureBiomePatterns(ctx: CanvasRenderingContext2D, biome: BiomeConfig): BiomePatterns {
+    const existing = this.patternCache.get(biome.id);
+    if (existing) return existing;
+
+    if (typeof document === 'undefined') {
+      return { soil: null, subsoil: null, grass: null };
+    }
+
+    const makePattern = (
+      size: number,
+      drawFn: (pctx: CanvasRenderingContext2D, s: number) => void
+    ): CanvasPattern | null => {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const pctx = c.getContext('2d');
+      if (!pctx) return null;
+      drawFn(pctx, size);
+      return ctx.createPattern(c, 'repeat');
+    };
+
+    // 1. Mid/Upper Soil Hand-Painted Grain Pattern
+    const soil = makePattern(128, (pctx, s) => {
+      pctx.fillStyle = biome.dirtTop;
+      pctx.fillRect(0, 0, s, s);
+
+      // Soft organic brushstroke bands
+      for (let i = 0; i < 18; i++) {
+        const y = hash2D(i, 1) * s;
+        pctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,245,220,0.045)';
+        pctx.fillRect(0, y, s, 4 + hash2D(i, 2) * 8);
+      }
+
+      // Fine mineral speckle & clay pebbles
+      for (let i = 0; i < 190; i++) {
+        const x = hash2D(i, 11) * s;
+        const y = hash2D(i, 23) * s;
+        const r = 0.8 + hash2D(i, 37) * 2.4;
+        pctx.fillStyle =
+          i % 3 === 0
+            ? 'rgba(0, 0, 0, 0.14)'
+            : i % 3 === 1
+            ? 'rgba(255, 238, 210, 0.08)'
+            : biome.dirtMid;
+        pctx.beginPath();
+        pctx.arc(x, y, r, 0, Math.PI * 2);
+        pctx.fill();
+      }
+    });
+
+    // 2. Darker Rocky Subsoil Grain & Facet Pattern
+    const subsoil = makePattern(128, (pctx, s) => {
+      pctx.fillStyle = biome.dirtMid;
+      pctx.fillRect(0, 0, s, s);
+
+      // Angular rocky mineral patches
+      for (let i = 0; i < 24; i++) {
+        const x = hash2D(i, 51) * s;
+        const y = hash2D(i, 67) * s;
+        const rx = 5 + hash2D(i, 79) * 11;
+        const ry = 3 + hash2D(i, 83) * 6;
+        pctx.fillStyle = i % 2 === 0 ? 'rgba(0, 0, 0, 0.16)' : 'rgba(255, 255, 255, 0.045)';
+        pctx.beginPath();
+        pctx.ellipse(x, y, rx, ry, (hash2D(i, 97) - 0.5) * 0.9, 0, Math.PI * 2);
+        pctx.fill();
+      }
+
+      // Fine rock grit
+      for (let i = 0; i < 160; i++) {
+        const x = hash2D(i, 101) * s;
+        const y = hash2D(i, 109) * s;
+        pctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.06)';
+        pctx.fillRect(x, y, 2, 1.5);
+      }
+    });
+
+    // 3. Grass Organic Stipple Pattern
+    const grass = makePattern(64, (pctx, s) => {
+      pctx.fillStyle = biome.grassTop;
+      pctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 95; i++) {
+        const x = hash2D(i, 211) * s;
+        const y = hash2D(i, 223) * s;
+        pctx.fillStyle = i % 2 === 0 ? biome.grassHighlight : biome.grassShadow;
+        pctx.globalAlpha = 0.25;
+        pctx.fillRect(x, y, 2, 4);
+      }
+      pctx.globalAlpha = 1;
+    });
+
+    const bundle: BiomePatterns = { soil, subsoil, grass };
+    this.patternCache.set(biome.id, bundle);
+    return bundle;
+  }
+
+  private ensureSkyCache(biome: BiomeConfig, width: number, height: number): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const key = `${biome.id}:${w}x${h}`;
+    if (this.skyCache && this.skyCacheKey === key) {
+      return this.skyCache;
+    }
+    const c = this.skyCache ?? document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const sctx = c.getContext('2d');
+    if (!sctx) return null;
+
+    // 4-stop rich Alto-inspired atmospheric sky gradient
+    const grad = sctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, biome.skyTop);
+    grad.addColorStop(0.42, biome.skyMid);
+    grad.addColorStop(0.78, biome.skyHorizon);
+    grad.addColorStop(1, mixHex(biome.skyHorizon, biome.fogColor, 0.45));
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, w, h);
+
+    // Sun disk & wide atmospheric halo
+    const sunX = w * biome.sunXRatio;
+    const sunY = h * biome.sunYRatio;
+    const haloRadius = Math.max(w, h) * (biome.id === 'desert' ? 0.44 : 0.3);
+    const halo = sctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, haloRadius);
+    halo.addColorStop(0, biome.sunColor);
+    halo.addColorStop(0.18, biome.sunGlow);
+    halo.addColorStop(
+      0.55,
+      biome.id === 'desert'
+        ? 'rgba(255, 148, 68, 0.16)'
+        : biome.id === 'snow'
+          ? 'rgba(186, 230, 253, 0.14)'
+          : 'rgba(255, 240, 185, 0.08)'
+    );
+    halo.addColorStop(1, 'rgba(255,255,255,0)');
+    sctx.fillStyle = halo;
+    sctx.beginPath();
+    sctx.arc(sunX, sunY, haloRadius, 0, Math.PI * 2);
+    sctx.fill();
+
+    // Soft outer corona + crisp sun core
+    sctx.fillStyle = biome.sunColor;
+    sctx.globalAlpha = biome.id === 'forest' ? 0.36 : 0.94;
+    sctx.beginPath();
+    sctx.arc(sunX, sunY, biome.id === 'desert' ? 42 : 28, 0, Math.PI * 2);
+    sctx.fill();
+    sctx.globalAlpha = 1;
+
+    // Subtle warm/crisp horizon bloom glow
+    const horizonGlow = sctx.createLinearGradient(0, h * 0.48, 0, h * 0.85);
+    horizonGlow.addColorStop(0, 'rgba(255,255,255,0)');
+    horizonGlow.addColorStop(
+      0.65,
+      biome.id === 'desert'
+        ? 'rgba(255,172,82,0.24)'
+        : biome.id === 'snow'
+          ? 'rgba(219,239,255,0.22)'
+          : 'rgba(255,250,235,0.16)'
+    );
+    horizonGlow.addColorStop(1, 'rgba(255,255,255,0)');
+    sctx.fillStyle = horizonGlow;
+    sctx.fillRect(0, h * 0.48, w, h * 0.37);
+
+    this.skyCache = c;
+    this.skyCacheKey = key;
+    return c;
+  }
+
+  private ensureMistCache(biome: BiomeConfig): HTMLCanvasElement | null {
+    const existing = this.mistCache.get(biome.id);
+    if (existing) return existing;
+    if (typeof document === 'undefined') return null;
+
+    const c = document.createElement('canvas');
+    c.width = 4;
+    c.height = 128;
+    const mctx = c.getContext('2d');
+    if (!mctx) return null;
+    const g = mctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.55, biome.fogColor);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    mctx.fillStyle = g;
+    mctx.fillRect(0, 0, 4, 128);
+    this.mistCache.set(biome.id, c);
+    return c;
+  }
+
+  render(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    width: number,
+    height: number,
+    dt: number,
+    cameraMode: CameraViewMode = 'side',
+    options?: RenderOptions
+  ): void {
+    const targetBlend = cameraMode === 'cockpit' ? 1 : 0;
+    if (dt > 0) {
+      const step = Math.min(dt, 0.05) * 4.4;
+      if (this.cockpitBlend < targetBlend) {
+        this.cockpitBlend = Math.min(targetBlend, this.cockpitBlend + step);
+      } else if (this.cockpitBlend > targetBlend) {
+        this.cockpitBlend = Math.max(targetBlend, this.cockpitBlend - step);
+      }
+    } else {
+      this.cockpitBlend = targetBlend;
+    }
+
+    // Smooth cinematic ease-in-out curve for camera view transition
+    const tBlend =
+      this.cockpitBlend * this.cockpitBlend * (3 - 2 * this.cockpitBlend);
+
+    if (tBlend >= 0.995) {
+      this.cockpitRenderer.render(ctx, sim, width, height, dt, options);
+      return;
+    }
+
+    if (tBlend > 0.005) {
+      // Halfway crossfade + subtle lens zoom shift so camera switch feels buttery smooth
+      if (tBlend < 0.5) {
+        const localT = tBlend * 2;
+        ctx.save();
+        const zoomPush = 1 + localT * 0.08;
+        ctx.translate(width * 0.5, height * 0.5);
+        ctx.scale(zoomPush, zoomPush);
+        ctx.translate(-width * 0.5, -height * 0.5);
+        this.renderSideView(ctx, sim, width, height, dt, options);
+        ctx.restore();
+        ctx.fillStyle = `rgba(8, 12, 18, ${(localT * 0.62).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        const localT = (tBlend - 0.5) * 2;
+        ctx.save();
+        const zoomSettle = 1.07 - localT * 0.07;
+        ctx.translate(width * 0.5, height * 0.5);
+        ctx.scale(zoomSettle, zoomSettle);
+        ctx.translate(-width * 0.5, -height * 0.5);
+        this.cockpitRenderer.render(ctx, sim, width, height, dt, options);
+        ctx.restore();
+        ctx.fillStyle = `rgba(8, 12, 18, ${((1 - localT) * 0.62).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      }
+      return;
+    }
+
+    this.renderSideView(ctx, sim, width, height, dt, options);
+  }
+
+  private renderSideView(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    width: number,
+    height: number,
+    dt: number,
+    options?: RenderOptions
+  ): void {
+    const quality = options?.graphicsQuality ?? 'high';
+    const shakeEnabled = options?.screenShake !== false;
+    const biome = BIOMES[sim.terrain.biomeId];
+    const t = sim.elapsedTime;
+    const patterns = this.ensureBiomePatterns(ctx, biome);
+
+    // 1. Atmospheric Sky, Sun & Fluffy Sunlit Clouds (quality-scaled volumetric rays & cloud passes)
+    this.drawSkyAndClouds(ctx, biome, width, height, sim.cameraX, t, quality);
+
+    // 2. 4-Layer Atmospheric Parallax Mountains, Pine Forest Ridges & Drifting God-Rays
+    this.drawParallaxBackdrop(ctx, biome, width, height, sim.cameraX, t);
+
+    // Decay subtle renderer-side landing camera shake
+    if (dt > 0 && this.landingShake > 0.001) {
+      this.landingShake *= Math.exp(-Math.min(dt, 0.05) * 11);
+      if (this.landingShake < 0.002) this.landingShake = 0;
+    }
+
+    // Combined camera shake offset from physics trauma^2 + jump landing thump
+    const totalShake = shakeEnabled
+      ? Math.min(1.15, sim.trauma * sim.trauma + this.landingShake * 0.65)
+      : 0;
+    const shakeX = totalShake > 0.001 ? Math.sin(t * 73) * totalShake * 14 : 0;
+    const shakeY = totalShake > 0.001 ? Math.cos(t * 61) * totalShake * 12 : 0;
+
+    // Portrait-aware ergonomic camera framing:
+    // On mobile portrait screens, frame road ahead generously (car sits at ~28% X)
+    // and use a crisp zoom so neither empty sky nor empty soil dominates the viewport.
+    const isPortrait = height > width * 1.08;
+    const responsiveScale = isPortrait
+      ? Math.min(0.84, Math.max(0.7, width / 510))
+      : Math.min(1.12, Math.max(0.72, Math.min(width / 1020, height / 580)));
+    const zoom = sim.cameraZoom * responsiveScale;
+
+    // Note: physics.ts already applies a ~150px forward look-ahead to sim.cameraX.
+    // On narrow portrait viewports, trim that offset slightly so the entire car +
+    // trailing scarf stay cleanly framed around ~28% X with ~70% road ahead visible.
+    const anchorX = isPortrait ? width * 0.48 : width * 0.48;
+    const anchorY = isPortrait ? height * 0.55 : height * 0.54;
+    const camShiftX = isPortrait ? -52 : 0;
+    const camShiftY = isPortrait ? -10 : 0;
+
+    ctx.save();
+    ctx.translate(anchorX + shakeX, anchorY + shakeY);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-(sim.cameraX + camShiftX), -(sim.cameraY + camShiftY));
+
+    const viewLeftW = (anchorX + 180) / zoom;
+    const viewRightW = (width - anchorX + 200) / zoom;
+    const minX = sim.cameraX + camShiftX - viewLeftW;
+    const maxX = sim.cameraX + camShiftX + viewRightW;
+    const bottomWorldY = sim.cameraY + camShiftY + (height - anchorY + 260) / zoom;
+
+    // 3. Background Roadside Props (sunlit pines, moss boulders, bushes, jump chevrons)
+    this.drawRoadsideProps(ctx, sim, biome, minX, maxX, t);
+
+    // 4. Detailed Wooden Trestle Bridges
+    this.drawBridges(ctx, sim, minX, maxX);
+
+    // 5. 3-Band Hand-Painted Textured Terrain (grass turf, rocky subsoil w/ roots & cracks, bedrock)
+    this.drawTerrain(ctx, sim, biome, patterns, minX, maxX, bottomWorldY, t);
+
+    // 6. Painted Wood-Grain 100m Distance Signs, Best Distance Ghost Flag, Checkpoints & Finish Archway
+    this.drawDistanceSigns(ctx, sim, minX, maxX);
+    this.drawBestDistanceFlag(ctx, sim, minX, maxX, t);
+    this.drawCheckpointGates(ctx, sim, minX, maxX, t);
+    if (sim.terrain.hasFinishLine) {
+      this.drawFinishArchway(ctx, sim, minX, maxX, t);
+    }
+
+    // 7. Collectibles (3D spinning shimmering coins, pulsing red beacon fuel cans & rare gems)
+    this.drawCollectibles(ctx, sim, minX, maxX, t);
+
+    // 8. Soft Dynamic Sloped Ground Shadow (reacts to jump altitude)
+    this.drawVehicleGroundShadow(ctx, sim);
+
+    // 9. Headlight Volumetric Beam (skipped on low quality for extra performance)
+    if (!sim.body.crashed && quality !== 'low') {
+      this.drawHeadlightCone(ctx, sim.body, sim.vehicleConfig, biome);
+    }
+
+    // 10. Detailed Metallic Vehicle, Shining Coilovers, Mud-Flaps, Exhaust Flames & Flowing Scarf
+    this.updateDriverScarf(sim.body, sim.vehicleConfig, dt, t);
+    this.updateAndDrawVisualFx(ctx, sim, biome, dt, t);
+    this.drawVehicle(ctx, sim.body, sim.vehicleConfig, sim.equippedGadget, t, true);
+
+    // Protective golden Rollcage or cyan Revive Shield aura when active
+    if (sim.shieldTimer > 0 && !sim.body.crashed) {
+      const pulse = 0.55 + Math.sin(t * 14) * 0.2;
+      const r = sim.vehicleConfig.chassisWidth * 0.68;
+      const isGoldShield = sim.rollcageShieldActive;
+      ctx.save();
+      ctx.translate(sim.body.x, sim.body.y - 6);
+      const shieldGrad = ctx.createRadialGradient(0, 0, r * 0.35, 0, 0, r);
+      shieldGrad.addColorStop(0, isGoldShield ? 'rgba(250, 204, 21, 0.08)' : 'rgba(34, 211, 238, 0.04)');
+      shieldGrad.addColorStop(
+        0.75,
+        isGoldShield
+          ? `rgba(245, 158, 11, ${(0.24 * pulse).toFixed(3)})`
+          : `rgba(56, 189, 248, ${(0.18 * pulse).toFixed(3)})`
+      );
+      shieldGrad.addColorStop(1, `rgba(250, 204, 21, ${((isGoldShield ? 0.68 : 0.52) * pulse).toFixed(3)})`);
+      ctx.fillStyle = shieldGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isGoldShield
+        ? `rgba(253, 224, 71, ${(0.92 * pulse).toFixed(3)})`
+        : `rgba(125, 211, 252, ${(0.82 * pulse).toFixed(3)})`;
+      ctx.lineWidth = isGoldShield ? 3.2 : 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 11. Juicy Particles (textured mud/dirt spray, sparkling gold stars, exhaust smoke, nitro jets)
+    this.drawParticles(ctx, sim);
+
+    // 12. Floating World Popups
+    this.drawPopups(ctx, sim);
+
+    ctx.restore();
+
+    // 13. Ambient Drifting Dust Motes, Leaves, Wind Streaks, Rain / Snow (skipped on low quality)
+    if (quality !== 'low') {
+      this.drawWeatherOverlay(
+        ctx,
+        biome,
+        sim.activeWeather,
+        width,
+        height,
+        sim.body.vx,
+        dt,
+        t,
+        quality
+      );
+    }
+
+    // 14. Fast-Moving Softly Blurred 2.5D Foreground Silhouette Parallax Layer (high quality only)
+    if (quality === 'high') {
+      this.drawForegroundParallax(ctx, biome, width, height, sim.cameraX, t);
+    }
+
+    // 15. Dynamic High-Speed / Nitro Screen-Edge Wind, Speed Lines & Turbo Vignette
+    if (quality !== 'low' && !sim.body.crashed && (sim.body.speedKmh > 52 || sim.body.nitroActive)) {
+      this.drawSpeedLinesOverlay(ctx, width, height, sim.body.speedKmh, sim.body.nitroActive, t);
+    }
+
+    // 16. Crash slow-mo vignette
+    if (sim.body.crashed) {
+      ctx.fillStyle = 'rgba(130, 18, 18, 0.22)';
+      ctx.fillRect(0, 0, width, height);
+    }
+  }
+
+  private drawSkyAndClouds(
+    ctx: CanvasRenderingContext2D,
+    biome: BiomeConfig,
+    width: number,
+    height: number,
+    camX: number,
+    time: number,
+    quality: 'low' | 'medium' | 'high' = 'high'
+  ): void {
+    const cached = this.ensureSkyCache(biome, width, height);
+    if (cached) {
+      ctx.drawImage(cached, 0, 0, width, height);
+    } else {
+      ctx.fillStyle = biome.skyMid;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // Dramatic volumetric sunbeams / god-rays & radial golden sun corona (skipped on low quality for max FPS)
+    if (biome.id !== 'forest' && quality !== 'low') {
+      const sunX = width * biome.sunXRatio;
+      const sunY = height * biome.sunYRatio;
+      ctx.save();
+
+      // Soft warm atmospheric sun corona bloom
+      const coronaR = Math.max(width, height) * (biome.id === 'desert' || biome.id === 'dubai' ? 0.42 : 0.34);
+      const coronaGrad = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, coronaR);
+      const isWarm =
+        biome.id === 'desert' || biome.id === 'baghdad' || biome.id === 'dubai' || biome.id === 'highlands';
+      coronaGrad.addColorStop(0, isWarm ? 'rgba(255, 246, 200, 0.38)' : 'rgba(232, 246, 255, 0.25)');
+      coronaGrad.addColorStop(0.32, isWarm ? 'rgba(253, 186, 116, 0.14)' : 'rgba(186, 230, 253, 0.08)');
+      coronaGrad.addColorStop(1, 'rgba(255, 240, 200, 0)');
+      ctx.fillStyle = coronaGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Subtle cinematic horizontal anamorphic sun glint on high quality
+      if (quality === 'high') {
+        const streakW = width * 0.34;
+        const glintGrad = ctx.createLinearGradient(sunX - streakW, sunY, sunX + streakW, sunY);
+        glintGrad.addColorStop(0, 'rgba(255, 248, 220, 0)');
+        glintGrad.addColorStop(0.5, isWarm ? 'rgba(255, 246, 210, 0.22)' : 'rgba(224, 242, 254, 0.16)');
+        glintGrad.addColorStop(1, 'rgba(255, 248, 220, 0)');
+        ctx.fillStyle = glintGrad;
+        ctx.fillRect(sunX - streakW, sunY - 2.5, streakW * 2, 5);
+      }
+
+      // Feathered volumetric diagonal light shafts fanning across the sky
+      const rayLen = Math.hypot(width, height) * 1.15;
+      const rayCount = quality === 'high' ? 7 : 4;
+      for (let i = 0; i < rayCount; i++) {
+        const drift = Math.sin(time * 0.22 + i * 1.35) * 0.036;
+        const angle = 1.62 + i * (quality === 'high' ? 0.18 : 0.29) + drift;
+        const halfSpread = 0.034 + (i % 3) * 0.017;
+        const baseAlpha =
+          (biome.id === 'desert' || biome.id === 'baghdad' || biome.id === 'dubai'
+            ? 0.095
+            : biome.id === 'snow'
+              ? 0.055
+              : 0.075) * (0.72 + 0.28 * Math.sin(time * 0.46 + i * 1.1));
+
+        const endX = sunX + Math.cos(angle) * rayLen;
+        const endY = sunY + Math.sin(angle) * rayLen;
+        const rayGrad = ctx.createLinearGradient(sunX, sunY, endX, endY);
+        rayGrad.addColorStop(0, isWarm ? `rgba(255, 248, 210, ${(baseAlpha * 1.45).toFixed(3)})` : `rgba(236, 248, 255, ${(baseAlpha * 1.3).toFixed(3)})`);
+        rayGrad.addColorStop(0.55, isWarm ? `rgba(253, 205, 134, ${(baseAlpha * 0.52).toFixed(3)})` : `rgba(198, 230, 255, ${(baseAlpha * 0.45).toFixed(3)})`);
+        rayGrad.addColorStop(1, 'rgba(255, 236, 190, 0)');
+
+        ctx.fillStyle = rayGrad;
+        ctx.beginPath();
+        ctx.moveTo(sunX, sunY);
+        ctx.lineTo(
+          sunX + Math.cos(angle - halfSpread) * rayLen,
+          sunY + Math.sin(angle - halfSpread) * rayLen
+        );
+        ctx.lineTo(
+          sunX + Math.cos(angle + halfSpread) * rayLen,
+          sunY + Math.sin(angle + halfSpread) * rayLen
+        );
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Painterly multi-puff clouds with warm golden crowns & cool atmospheric undersides
+    const isSunsetWarm =
+      biome.id === 'desert' || biome.id === 'baghdad' || biome.id === 'dubai';
+    const rimColor = isSunsetWarm
+      ? '#FFF4CE'
+      : biome.id === 'forest'
+        ? '#DCE8EC'
+        : biome.id === 'snow'
+          ? '#FAFDFF'
+          : '#FFFDF4';
+    const bodyColor = isSunsetWarm
+      ? '#F7C691'
+      : biome.id === 'forest'
+        ? '#9DB5BC'
+        : biome.id === 'snow'
+          ? '#DCEAF7'
+          : '#F2F6FC';
+    const shadowColor = isSunsetWarm
+      ? '#A95D51'
+      : biome.id === 'forest'
+        ? '#607B85'
+        : biome.id === 'snow'
+          ? '#8BAEC9'
+          : '#AEBFD6';
+    const hotEdgeColor = isSunsetWarm ? '#FFF9E2' : '#FFFFFF';
+
+    ctx.save();
+    for (const c of this.clouds) {
+      const wrappedX = (((c.x - camX * 0.000038 - time * c.speed) % 1.4) + 1.4) % 1.4 - 0.2;
+      const cx = wrappedX * width;
+      const cy = c.y * height;
+      const s = c.scale;
+
+      ctx.globalAlpha = c.alpha * (biome.id === 'forest' ? 0.62 : 0.84);
+
+      // Pass 1: Cool shadowed underside base for painterly volume
+      ctx.fillStyle = shadowColor;
+      for (const p of c.puffs) {
+        ctx.beginPath();
+        ctx.ellipse(cx + p.ox * s, cy + (p.oy + 6.2) * s, p.rx * 1.01 * s, p.ry * 0.88 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Pass 2: Sculpted soft cloud body
+      ctx.fillStyle = bodyColor;
+      for (const p of c.puffs) {
+        ctx.beginPath();
+        ctx.ellipse(cx + p.ox * s, cy + p.oy * s, p.rx * 0.96 * s, p.ry * 0.92 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Pass 3: Warm sunlit top crown catching the sun (skipped on low quality)
+      if (quality !== 'low') {
+        ctx.fillStyle = rimColor;
+        for (const p of c.puffs) {
+          ctx.beginPath();
+          ctx.ellipse(
+            cx + (p.ox + 3.2) * s,
+            cy + (p.oy - p.ry * 0.26) * s,
+            p.rx * 0.75 * s,
+            p.ry * 0.56 * s,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
+      }
+
+      // Pass 4: Crisp hot sunlit rim crest (high quality only)
+      if (quality === 'high') {
+        ctx.fillStyle = hotEdgeColor;
+        ctx.globalAlpha = c.alpha * (biome.id === 'forest' ? 0.22 : 0.45);
+        for (const p of c.puffs) {
+          ctx.beginPath();
+          ctx.ellipse(
+            cx + (p.ox + 4.5) * s,
+            cy + (p.oy - p.ry * 0.44) * s,
+            p.rx * 0.48 * s,
+            p.ry * 0.26 * s,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
+      }
+    }
+
+    // Gliding distant birds drifting serenely across the upper sunlit sky
+    ctx.strokeStyle =
+      biome.id === 'desert'
+        ? 'rgba(84, 38, 30, 0.68)'
+        : biome.id === 'forest'
+          ? 'rgba(26, 48, 56, 0.58)'
+          : biome.id === 'snow'
+            ? 'rgba(30, 56, 86, 0.55)'
+            : 'rgba(32, 56, 84, 0.64)';
+    ctx.lineCap = 'round';
+    for (const bird of this.birds) {
+      const bx = (((bird.x - camX * 0.000018 + time * bird.speed) % 1.24) + 1.24) % 1.24 - 0.12;
+      const sx = bx * width;
+      const sy = (bird.y + Math.sin(time * 0.85 + bird.flapPhase) * 0.012) * height;
+      // Alternating glide & soft wingbeat cycle
+      const cycle = Math.sin(time * 0.7 + bird.flapPhase);
+      const flap = cycle > -0.25 ? Math.sin(time * bird.flapRate + bird.flapPhase) * 5.2 : -1.5;
+      const span = 11.5 * bird.scale;
+      ctx.lineWidth = 2.0 * bird.scale;
+      ctx.beginPath();
+      ctx.moveTo(sx - span, sy + flap * bird.scale);
+      ctx.quadraticCurveTo(sx - span * 0.45, sy - 4.4 * bird.scale, sx, sy);
+      ctx.quadraticCurveTo(sx + span * 0.45, sy - 4.4 * bird.scale, sx + span, sy + flap * bird.scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawParallaxBackdrop(
+    ctx: CanvasRenderingContext2D,
+    biome: BiomeConfig,
+    width: number,
+    height: number,
+    camX: number,
+    time: number
+  ): void {
+    // Rich scenic atmospheric-perspective palette per world
+    const farPeakTop =
+      biome.id === 'desert'
+        ? '#B05A3E'
+        : biome.id === 'forest'
+          ? '#4B6F7A'
+          : biome.id === 'snow'
+            ? '#4B6E94'
+            : '#5A7EA3';
+    const farPeakBase =
+      biome.id === 'desert'
+        ? '#E39B62'
+        : biome.id === 'forest'
+          ? '#7E9EA6'
+          : biome.id === 'snow'
+            ? '#9EC0DF'
+            : '#9AB8D2';
+    const farShadowColor =
+      biome.id === 'desert'
+        ? 'rgba(84, 34, 24, 0.28)'
+        : biome.id === 'forest'
+          ? 'rgba(26, 48, 56, 0.24)'
+          : biome.id === 'snow'
+            ? 'rgba(22, 42, 72, 0.28)'
+            : 'rgba(38, 62, 92, 0.26)';
+    const farSnowLit =
+      biome.id === 'desert'
+        ? '#FFE8C8'
+        : biome.id === 'forest'
+          ? '#E4F0F3'
+          : '#FFFFFF';
+    const farSnowShade =
+      biome.id === 'desert'
+        ? '#E6B298'
+        : biome.id === 'forest'
+          ? '#B2CDD4'
+          : '#C9E1F5';
+
+    const midPeakTop =
+      biome.id === 'desert'
+        ? '#92452E'
+        : biome.id === 'forest'
+          ? '#375A63'
+          : biome.id === 'snow'
+            ? '#375578'
+            : '#3E657E';
+    const midPeakBase =
+      biome.id === 'desert'
+        ? '#CA7B48'
+        : biome.id === 'forest'
+          ? '#587E84'
+          : biome.id === 'snow'
+            ? '#6D93B8'
+            : '#6F95AC';
+    const rimHighlight =
+      biome.id === 'desert'
+        ? '#FDE0A6'
+        : biome.id === 'forest'
+          ? '#CBE4E8'
+          : biome.id === 'snow'
+            ? '#F0F9FF'
+            : '#EFF9FF';
+    const forestHillColor =
+      biome.id === 'desert'
+        ? '#8B4A2B'
+        : biome.id === 'forest'
+          ? '#2D524E'
+          : biome.id === 'snow'
+            ? '#304C6B'
+            : '#3A6B5C';
+    const nearTreeRidgeColor = biome.nearRidge;
+
+    // Sculpted jagged alpine mountain range generator (triangular ridged summits + snow caps + sunlit rims)
+    const drawAlpineRange = (
+      parallax: number,
+      baseYRatio: number,
+      peakSpacing: number,
+      maxHeight: number,
+      topColor: string,
+      baseColor: string,
+      seedOffset: number,
+      withSnowCaps: boolean,
+      rimColor: string
+    ) => {
+      const baseY = height * baseYRatio;
+      const scroll = camX * parallax;
+      const startPeak = Math.floor((scroll - peakSpacing * 2) / peakSpacing);
+      const peakCount = Math.ceil((width + peakSpacing * 4) / peakSpacing);
+
+      // Build deterministic summit + saddle vertices for sharp alpine ridgelines
+      const verts: { x: number; y: number; isPeak: boolean; peakH: number }[] = [];
+      for (let i = 0; i <= peakCount; i++) {
+        const idx = startPeak + i;
+        const h1 = hash2D(idx, seedOffset);
+        const h2 = hash2D(idx, seedOffset + 17);
+        const h3 = hash2D(idx, seedOffset + 31);
+
+        // Peak summit
+        const peakWorldX = (idx + 0.25 + h2 * 0.45) * peakSpacing;
+        const peakH = maxHeight * (0.48 + h1 * 0.56);
+        const peakScreenX = peakWorldX - scroll;
+        const peakY = baseY - peakH;
+
+        // Saddle valley before next peak
+        const valleyWorldX = (idx + 0.8 + h3 * 0.28) * peakSpacing;
+        const valleyH = maxHeight * (0.1 + hash2D(idx, seedOffset + 53) * 0.22);
+        const valleyScreenX = valleyWorldX - scroll;
+        const valleyY = baseY - valleyH;
+
+        // Subtle mid-shoulder crag on left slope for natural alpine character
+        if (verts.length > 0) {
+          const prev = verts[verts.length - 1];
+          const shoulderT = 0.46 + h3 * 0.14;
+          const sx = prev.x + (peakScreenX - prev.x) * shoulderT;
+          const sy = prev.y + (peakY - prev.y) * shoulderT - peakH * (0.04 + h2 * 0.06);
+          verts.push({ x: sx, y: sy, isPeak: false, peakH: 0 });
+        }
+
+        verts.push({ x: peakScreenX, y: peakY, isPeak: true, peakH });
+        verts.push({ x: valleyScreenX, y: valleyY, isPeak: false, peakH: 0 });
+      }
+
+      if (verts.length < 3) return;
+
+      // 1. Main mountain body with vertical atmospheric fade toward horizon
+      const grad = ctx.createLinearGradient(0, baseY - maxHeight, 0, baseY + 60);
+      grad.addColorStop(0, topColor);
+      grad.addColorStop(1, baseColor);
+
+      ctx.beginPath();
+      ctx.moveTo(verts[0].x - 40, height);
+      for (let i = 0; i < verts.length; i++) {
+        ctx.lineTo(verts[i].x, verts[i].y);
+      }
+      ctx.lineTo(verts[verts.length - 1].x + 40, height);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // 2. Sculpted shaded left faces, sunlit right facets, & draped alpine snow caps
+      ctx.save();
+      for (let i = 1; i < verts.length - 1; i++) {
+        const v = verts[i];
+        if (!v.isPeak) continue;
+        const leftV = verts[i - 1];
+        const rightV = verts[i + 1];
+        const spineX = v.x + (rightV.x - leftV.x) * 0.04;
+        const spineBottomY = baseY + 28;
+
+        // Cool shaded left mountain face (opposite sun)
+        ctx.fillStyle = farShadowColor;
+        ctx.beginPath();
+        ctx.moveTo(v.x, v.y);
+        ctx.lineTo(leftV.x, leftV.y);
+        ctx.lineTo(leftV.x, spineBottomY);
+        ctx.lineTo(spineX, spineBottomY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm sunlit right slope facet catching sunlight
+        ctx.fillStyle = withSnowCaps ? farSnowLit : biome.sunColor;
+        ctx.globalAlpha = withSnowCaps ? 0.14 : 0.18;
+        ctx.beginPath();
+        ctx.moveTo(v.x, v.y);
+        ctx.lineTo(rightV.x, rightV.y);
+        ctx.lineTo(v.x + (rightV.x - v.x) * 0.35, v.y + (rightV.y - v.y) * 1.15);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // Draped multi-faceted alpine snow cap on tall peaks
+        if (withSnowCaps && v.peakH > maxHeight * 0.54) {
+          const capFrac = 0.36;
+          const lx = v.x + (leftV.x - v.x) * capFrac;
+          const ly = v.y + (leftV.y - v.y) * capFrac;
+          const rx = v.x + (rightV.x - v.x) * (capFrac * 1.12);
+          const ry = v.y + (rightV.y - v.y) * (capFrac * 1.12);
+          const midY = Math.max(ly, ry) - 8;
+
+          // Left shaded snow half
+          ctx.fillStyle = farSnowShade;
+          ctx.globalAlpha = biome.id === 'forest' ? 0.52 : 0.82;
+          ctx.beginPath();
+          ctx.moveTo(v.x, v.y);
+          ctx.lineTo(lx, ly);
+          ctx.lineTo(v.x + (lx - v.x) * 0.42, midY - 6);
+          ctx.lineTo(v.x, midY + 7);
+          ctx.closePath();
+          ctx.fill();
+
+          // Right sunlit snow half
+          ctx.fillStyle = farSnowLit;
+          ctx.globalAlpha = biome.id === 'forest' ? 0.64 : 0.92;
+          ctx.beginPath();
+          ctx.moveTo(v.x, v.y);
+          ctx.lineTo(rx, ry);
+          ctx.lineTo(v.x + (rx - v.x) * 0.48, midY - 5);
+          ctx.lineTo(v.x, midY + 7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      // 3. Crisp sunlit mountain ridge rim highlight tracing the entire silhouette
+      ctx.strokeStyle = rimColor;
+      ctx.globalAlpha = withSnowCaps ? 0.62 : 0.48;
+      ctx.lineWidth = withSnowCaps ? 2.1 : 1.7;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < verts.length; i++) {
+        if (i === 0) ctx.moveTo(verts[i].x, verts[i].y + 0.8);
+        else ctx.lineTo(verts[i].x, verts[i].y + 0.8);
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const mistImg = this.ensureMistCache(biome);
+    const drawMistBand = (topRatio: number, heightRatio: number, alpha: number) => {
+      if (!mistImg || alpha <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(mistImg, 0, height * topRatio, width, height * heightRatio);
+      ctx.restore();
+    };
+
+    const isArabCity = biome.id === 'baghdad' || biome.id === 'dubai';
+    const isAridOrArabCity = biome.id === 'desert' || isArabCity;
+
+    // Layer 1 & 2: Majestic alpine peaks for mountain worlds; warm low horizon dunes for Baghdad & Dubai
+    if (!isArabCity) {
+      drawAlpineRange(
+        0.04,
+        0.56,
+        290,
+        height * 0.34,
+        farPeakTop,
+        farPeakBase,
+        11,
+        biome.id !== 'desert',
+        rimHighlight
+      );
+      drawMistBand(0.38, 0.2, biome.fogAlpha * 0.45);
+
+      drawAlpineRange(
+        0.1,
+        0.61,
+        235,
+        height * 0.22,
+        midPeakTop,
+        midPeakBase,
+        37,
+        biome.id === 'snow' || biome.id === 'kurdistan',
+        rimHighlight
+      );
+      drawMistBand(0.46, 0.18, biome.fogAlpha * 0.38);
+    } else {
+      // Soft atmospheric horizon haze behind Baghdad / Dubai skylines
+      drawMistBand(0.42, 0.24, biome.fogAlpha * 0.55);
+    }
+
+    // Layer 3: Rolling misty forest hills / golden desert sand dunes / Mesopotamian plains
+    const hill3BaseY = isArabCity ? height * 0.64 : height * 0.58;
+    const step3 = 34;
+    ctx.beginPath();
+    ctx.moveTo(-step3, height);
+    for (let sx = -step3; sx <= width + step3 * 2; sx += step3) {
+      const wx = sx + camX * 0.19;
+      const amp = isArabCity ? 14 : 34;
+      const y =
+        hill3BaseY -
+        Math.sin(wx * 0.0038 + 0.8) * amp -
+        Math.cos(wx * 0.0079 + 2.3) * (amp * 0.45);
+      ctx.lineTo(sx, y);
+    }
+    ctx.lineTo(width + step3 * 2, height);
+    ctx.closePath();
+    ctx.fillStyle = isArabCity ? biome.farMountain : forestHillColor;
+    ctx.fill();
+
+    // Dense 3-tier distant pine silhouettes carpeting Layer 3 (skip in desert, Baghdad, and Dubai)
+    if (!isAridOrArabCity) {
+      ctx.fillStyle = mixHex(forestHillColor, biome.treeFar, 0.42);
+      const tStep3 = 16;
+      const startIdx3 = Math.floor((camX * 0.19 - 60) / tStep3);
+      const count3 = Math.ceil((width + 120) / tStep3);
+      ctx.beginPath();
+      for (let i = 0; i < count3; i++) {
+        const idx = startIdx3 + i;
+        const frac = hash2D(idx, 19);
+        if (frac < 0.12) continue;
+        const wx = idx * tStep3;
+        const sx = wx - camX * 0.19;
+        const ry =
+          hill3BaseY -
+          Math.sin(wx * 0.0038 + 0.8) * 34 -
+          Math.cos(wx * 0.0079 + 2.3) * 16;
+        const th = 22 + frac * 34;
+        const tw = th * 0.36;
+        ctx.moveTo(sx, ry - th);
+        ctx.lineTo(sx - tw * 0.62, ry - th * 0.52);
+        ctx.lineTo(sx - tw * 0.28, ry - th * 0.52);
+        ctx.lineTo(sx - tw * 0.86, ry - th * 0.2);
+        ctx.lineTo(sx - tw * 0.45, ry - th * 0.2);
+        ctx.lineTo(sx - tw, ry + 8);
+        ctx.lineTo(sx + tw, ry + 8);
+        ctx.lineTo(sx + tw * 0.45, ry - th * 0.2);
+        ctx.lineTo(sx + tw * 0.86, ry - th * 0.2);
+        ctx.lineTo(sx + tw * 0.28, ry - th * 0.52);
+        ctx.lineTo(sx + tw * 0.62, ry - th * 0.52);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+
+    drawMistBand(0.5, 0.18, biome.fogAlpha * 0.4);
+
+    // Layer 4: Near forested foothills / desert foreground dunes
+    const nearBaseY = height * 0.63;
+    const step4 = 32;
+    ctx.beginPath();
+    ctx.moveTo(-step4, height);
+    for (let sx = -step4; sx <= width + step4 * 2; sx += step4) {
+      const wx = sx + camX * 0.31;
+      const y =
+        nearBaseY -
+        Math.sin(wx * 0.0048 + 2.1) * 30 -
+        Math.cos(wx * 0.0094 + 0.4) * 14;
+      ctx.lineTo(sx, y);
+    }
+    ctx.lineTo(width + step4 * 2, height);
+    ctx.closePath();
+    ctx.fillStyle = nearTreeRidgeColor;
+    ctx.fill();
+
+    // Dense swaying 3-tier near conifer forest canopy (skip in desert, Baghdad, and Dubai)
+    if (!isAridOrArabCity) {
+      ctx.fillStyle = biome.treeFar;
+      const treeStep4 = 18;
+      const startIdx4 = Math.floor((camX * 0.31 - 80) / treeStep4);
+      const count4 = Math.ceil((width + 160) / treeStep4);
+      ctx.beginPath();
+      for (let i = 0; i < count4; i++) {
+        const idx = startIdx4 + i;
+        const frac = hash2D(idx, 41);
+        if (frac < 0.14) continue;
+        const wx = idx * treeStep4;
+        const sx = wx - camX * 0.31;
+        const ridgeY =
+          nearBaseY -
+          Math.sin(wx * 0.0048 + 2.1) * 30 -
+          Math.cos(wx * 0.0094 + 0.4) * 14;
+        const th = 26 + frac * 38;
+        const tw = th * 0.38;
+        const sway = Math.sin(time * 1.45 + idx * 0.7) * 1.8;
+        ctx.moveTo(sx + sway, ridgeY - th);
+        ctx.lineTo(sx - tw * 0.64 + sway * 0.5, ridgeY - th * 0.5);
+        ctx.lineTo(sx - tw * 0.3 + sway * 0.4, ridgeY - th * 0.5);
+        ctx.lineTo(sx - tw * 0.88 + sway * 0.25, ridgeY - th * 0.18);
+        ctx.lineTo(sx - tw * 0.44 + sway * 0.2, ridgeY - th * 0.18);
+        ctx.lineTo(sx - tw, ridgeY + 8);
+        ctx.lineTo(sx + tw, ridgeY + 8);
+        ctx.lineTo(sx + tw * 0.44 + sway * 0.2, ridgeY - th * 0.18);
+        ctx.lineTo(sx + tw * 0.88 + sway * 0.25, ridgeY - th * 0.18);
+        ctx.lineTo(sx + tw * 0.3 + sway * 0.4, ridgeY - th * 0.5);
+        ctx.lineTo(sx + tw * 0.64 + sway * 0.5, ridgeY - th * 0.5);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+
+    // Baghdad iconic parallax: Golden Abbassid Domes, Minarets & shimmering Tigris River band
+    if (biome.id === 'baghdad') {
+      const baseHorizonY = height * 0.61;
+      const tileW = 460;
+      const startTile = Math.floor((camX * 0.14 - 200) / tileW);
+      const tiles = Math.ceil((width + 400) / tileW);
+      for (let i = 0; i < tiles; i++) {
+        const tx = (startTile + i) * tileW - camX * 0.14;
+        // Minaret 1
+        ctx.fillStyle = '#4A2229';
+        ctx.fillRect(tx + 68, baseHorizonY - 122, 16, 128);
+        ctx.fillStyle = '#D97706';
+        ctx.beginPath();
+        ctx.arc(tx + 76, baseHorizonY - 126, 10, 0, Math.PI * 2);
+        ctx.fill();
+        // Golden Mosque Dome
+        ctx.fillStyle = '#53252C';
+        ctx.beginPath();
+        ctx.moveTo(tx + 115, baseHorizonY + 6);
+        ctx.quadraticCurveTo(tx + 178, baseHorizonY - 118, tx + 242, baseHorizonY + 6);
+        ctx.closePath();
+        ctx.fill();
+        const domeGrad = ctx.createLinearGradient(tx + 135, baseHorizonY - 96, tx + 225, baseHorizonY - 14);
+        domeGrad.addColorStop(0, '#FDE68A');
+        domeGrad.addColorStop(0.45, '#D97706');
+        domeGrad.addColorStop(1, '#78350F');
+        ctx.fillStyle = domeGrad;
+        ctx.beginPath();
+        ctx.moveTo(tx + 132, baseHorizonY - 18);
+        ctx.quadraticCurveTo(tx + 178, baseHorizonY - 102, tx + 224, baseHorizonY - 18);
+        ctx.closePath();
+        ctx.fill();
+        // Slender Secondary Minaret
+        ctx.fillStyle = '#3E1C22';
+        ctx.fillRect(tx + 302, baseHorizonY - 104, 13, 110);
+        ctx.fillStyle = '#F59E0B';
+        ctx.beginPath();
+        ctx.arc(tx + 308.5, baseHorizonY - 108, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Tigris River reflective dusk band
+      const riverGrad = ctx.createLinearGradient(0, baseHorizonY - 4, 0, baseHorizonY + 34);
+      riverGrad.addColorStop(0, 'rgba(72, 42, 66, 0.72)');
+      riverGrad.addColorStop(0.5, 'rgba(245, 158, 11, 0.34)');
+      riverGrad.addColorStop(1, 'rgba(54, 30, 44, 0.0)');
+      ctx.fillStyle = riverGrad;
+      ctx.fillRect(0, baseHorizonY - 4, width, 38);
+      // Shimmering sun reflection ripples on Tigris
+      const sunX = width * biome.sunXRatio;
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.42)';
+      for (let r = 0; r < 5; r++) {
+        const rw = 95 - r * 14 + Math.sin(time * 2.4 + r) * 8;
+        ctx.fillRect(sunX - rw * 0.5, baseHorizonY + 3 + r * 5.2, rw, 2.2);
+      }
+    }
+
+    // Dubai iconic parallax: Burj Khalifa central spire + illuminated twilight skyscrapers
+    if (biome.id === 'dubai') {
+      const baseHorizonY = height * 0.62;
+      const tileW = 620;
+      const startTile = Math.floor((camX * 0.13 - 240) / tileW);
+      const tiles = Math.ceil((width + 480) / tileW);
+      for (let i = 0; i < tiles; i++) {
+        const tx = (startTile + i) * tileW - camX * 0.13;
+        // Side skyscrapers
+        const towers = [
+          { x: 24, w: 46, h: 140, tint: '#20264A' },
+          { x: 84, w: 58, h: 185, tint: '#1B2142' },
+          { x: 158, w: 42, h: 122, tint: '#262C52' },
+          { x: 382, w: 56, h: 168, tint: '#1C2245' },
+          { x: 454, w: 48, h: 136, tint: '#24294E' },
+          { x: 518, w: 62, h: 194, tint: '#191E3C' },
+        ];
+        for (const tw of towers) {
+          ctx.fillStyle = tw.tint;
+          ctx.fillRect(tx + tw.x, baseHorizonY - tw.h, tw.w, tw.h + 24);
+          // Warm & cyan glowing glass bands
+          ctx.fillStyle = tw.x > 300 ? 'rgba(253, 224, 71, 0.32)' : 'rgba(125, 211, 252, 0.34)';
+          for (let wy = baseHorizonY - tw.h + 14; wy < baseHorizonY - 12; wy += 16) {
+            ctx.fillRect(tx + tw.x + 7, wy, tw.w - 14, 3);
+          }
+        }
+        // Iconic Burj Khalifa stepped spire
+        const bx = tx + 292;
+        ctx.fillStyle = '#181E3B';
+        ctx.beginPath();
+        ctx.moveTo(bx - 36, baseHorizonY + 20);
+        ctx.lineTo(bx - 22, baseHorizonY - 95);
+        ctx.lineTo(bx - 12, baseHorizonY - 178);
+        ctx.lineTo(bx - 4, baseHorizonY - 256);
+        ctx.lineTo(bx, baseHorizonY - 294);
+        ctx.lineTo(bx + 4, baseHorizonY - 256);
+        ctx.lineTo(bx + 12, baseHorizonY - 178);
+        ctx.lineTo(bx + 22, baseHorizonY - 95);
+        ctx.lineTo(bx + 36, baseHorizonY + 20);
+        ctx.closePath();
+        ctx.fill();
+        // Cyan glass rim highlight along spire
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx, baseHorizonY - 294);
+        ctx.lineTo(bx + 12, baseHorizonY - 178);
+        ctx.lineTo(bx + 22, baseHorizonY - 95);
+        ctx.stroke();
+      }
+    }
+
+    // Stronger atmospheric separation haze directly behind the mid-ground & 2.5D road plane
+    drawMistBand(0.55, 0.24, Math.min(0.68, biome.fogAlpha * 0.56 + 0.14));
+  }
+
+  private drawRoadsideProps(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    biome: BiomeConfig,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    const props = sim.terrain.props;
+    // Soften mid-ground prop colors subtly toward horizon haze for clear 2.5D plane separation
+    const fogBlend = biome.id === 'forest' ? 0.22 : biome.id === 'desert' ? 0.16 : 0.14;
+    const midTreeNear = mixHex(biome.treeNear, biome.fogColor, fogBlend);
+    const midGrassShadow = mixHex(biome.grassShadow, biome.fogColor, fogBlend);
+    const midGrassTop = mixHex(biome.grassTop, biome.fogColor, fogBlend * 0.85);
+    const midGrassHighlight = mixHex(biome.grassHighlight, biome.fogColor, fogBlend * 0.7);
+    const midRockColor = mixHex(biome.rockColor, biome.fogColor, fogBlend);
+    const sunlitPineEdge = mixHex(
+      biome.id === 'desert'
+        ? '#6D4838'
+        : biome.id === 'forest'
+          ? '#3E7B5A'
+          : biome.id === 'snow'
+            ? '#CFE7F7'
+            : '#4E8C44',
+      biome.fogColor,
+      fogBlend * 0.75
+    );
+
+    // Seat roadside props slightly behind the driving plane on the 2.5D far road verge
+    const farVergeYOffset = -15;
+
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      if (p.x < minX - 90) continue;
+      if (p.x > maxX + 90) break;
+      if (sim.terrain.getBridgeAt(p.x)) continue;
+
+      const y = sim.terrain.getGroundHeight(p.x) + farVergeYOffset;
+      const sway = Math.sin(time * 1.7 + p.seed * 12) * 2.6;
+
+      if (p.type === 'pine') {
+        // Varied pine heights and rich evergreen shades per tree seed
+        const heightMod = 0.82 + p.seed * 0.46;
+        const h = 72 * p.scale * heightMod;
+        const w = 26 * p.scale * (0.88 + (1 - p.seed) * 0.24);
+        const shadeBase =
+          p.seed > 0.66
+            ? mixHex(midTreeNear, '#0F291E', 0.26)
+            : p.seed < 0.33
+            ? mixHex(midTreeNear, midGrassShadow, 0.38)
+            : midTreeNear;
+        const shadeTop =
+          p.seed > 0.66
+            ? mixHex(midGrassShadow, '#1E4D32', 0.28)
+            : midGrassShadow;
+
+        // Directional ground shadow cast onto far road verge
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+        ctx.beginPath();
+        ctx.ellipse(p.x - 5 * p.scale, y + 3, w * 0.82, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bark trunk with sunlit right edge
+        ctx.fillStyle = mixHex('#3B261A', biome.fogColor, fogBlend * 0.6);
+        ctx.fillRect(p.x - 4.5 * p.scale, y - h * 0.34, 9 * p.scale, h * 0.42);
+        ctx.fillStyle = mixHex('#5A3D2B', biome.fogColor, fogBlend * 0.6);
+        ctx.fillRect(p.x + 0.5 * p.scale, y - h * 0.34, 3.5 * p.scale, h * 0.4);
+
+        // 4 lush layered conifer boughs with sunlit right-hand edge!
+        for (let tier = 0; tier < 4; tier++) {
+          const ty = y - h * (0.24 + tier * 0.2);
+          const tw = w * (1.06 - tier * 0.19);
+          const th = h * 0.35;
+          const tipX = p.x + sway * (tier + 1) * 0.32;
+          const tipY = ty - th;
+
+          // Shadowed full tier silhouette
+          ctx.fillStyle = tier >= 2 ? shadeTop : shadeBase;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(p.x - tw, ty + 5);
+          ctx.quadraticCurveTo(p.x, ty + 1, p.x + tw, ty + 5);
+          ctx.closePath();
+          ctx.fill();
+
+          // Sunlit right edge highlight facing sun
+          ctx.fillStyle = sunlitPineEdge;
+          ctx.globalAlpha = 0.62;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(p.x + tw * 0.12, ty + 3);
+          ctx.lineTo(p.x + tw, ty + 5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      } else if (p.type === 'bush') {
+        const r = 13.5 * p.scale;
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        ctx.beginPath();
+        ctx.ellipse(p.x - 3, y + 2.5, r * 1.45, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = midGrassShadow;
+        ctx.beginPath();
+        ctx.arc(p.x - r * 0.72, y - r * 0.32, r * 0.74, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(p.x + r * 0.72, y - r * 0.28, r * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = midGrassTop;
+        ctx.beginPath();
+        ctx.arc(p.x, y - r * 0.62, r * 0.94, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sunlit berry/leaf highlight on upper right
+        ctx.fillStyle = midGrassHighlight;
+        ctx.beginPath();
+        ctx.arc(p.x + r * 0.25, y - r * 0.85, r * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.type === 'rock') {
+        const rw = 18.5 * p.scale;
+        const rh = 12.5 * p.scale;
+
+        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.beginPath();
+        ctx.ellipse(p.x - 3, y + 4.5, rw * 1.05, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Faceted granite boulder
+        ctx.fillStyle = midRockColor;
+        ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(p.x - rw, y + 5);
+        ctx.lineTo(p.x - rw * 0.68, y - rh * 0.82);
+        ctx.lineTo(p.x - rw * 0.08, y - rh * 1.08);
+        ctx.lineTo(p.x + rw * 0.62, y - rh * 0.66);
+        ctx.lineTo(p.x + rw, y + 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Sunlit right stone plane
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.beginPath();
+        ctx.moveTo(p.x - rw * 0.08, y - rh * 1.08);
+        ctx.lineTo(p.x + rw * 0.62, y - rh * 0.66);
+        ctx.lineTo(p.x + rw, y + 5);
+        ctx.lineTo(p.x + rw * 0.1, y + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Draped lush moss patch on top of boulder
+        ctx.fillStyle = midGrassTop;
+        ctx.beginPath();
+        ctx.moveTo(p.x - rw * 0.64, y - rh * 0.72);
+        ctx.quadraticCurveTo(p.x - rw * 0.1, y - rh * 1.18, p.x + rw * 0.56, y - rh * 0.66);
+        ctx.quadraticCurveTo(p.x + rw * 0.1, y - rh * 0.46, p.x - rw * 0.64, y - rh * 0.72);
+        ctx.fill();
+        ctx.fillStyle = midGrassHighlight;
+        ctx.beginPath();
+        ctx.ellipse(p.x + rw * 0.06, y - rh * 0.86, rw * 0.3, rh * 0.14, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.type === 'chevron') {
+        // Jump ramp wooden warning post seated on far road verge
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.beginPath();
+        ctx.ellipse(p.x - 2, y + 3, 12, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#4A3425';
+        ctx.fillRect(p.x - 3.5, y - 48, 7, 52);
+        ctx.fillStyle = '#FACC15';
+        ctx.strokeStyle = '#18181B';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(p.x - 17, y - 64, 34, 24, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#18181B';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 7, y - 58);
+        ctx.lineTo(p.x + 1, y - 52);
+        ctx.lineTo(p.x - 7, y - 46);
+        ctx.moveTo(p.x + 2, y - 58);
+        ctx.lineTo(p.x + 10, y - 52);
+        ctx.lineTo(p.x + 2, y - 46);
+        ctx.stroke();
+      } else if (p.type === 'cactus') {
+        // Sculpted desert saguaro cactus with sunlit ribs & arms
+        const ch = (48 + p.seed * 26) * p.scale;
+        const cw = 11 * p.scale;
+        const cactusDark = mixHex('#2E6B3E', biome.fogColor, fogBlend * 0.6);
+        const cactusLit = mixHex('#4FA35A', biome.fogColor, fogBlend * 0.5);
+
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.beginPath();
+        ctx.ellipse(p.x - 4 * p.scale, y + 3, cw * 1.4, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Left & right cactus arms
+        ctx.strokeStyle = cactusDark;
+        ctx.lineWidth = cw * 0.78;
+        ctx.beginPath();
+        ctx.moveTo(p.x - cw * 0.2, y - ch * 0.45);
+        ctx.lineTo(p.x - cw * 1.65, y - ch * 0.45);
+        ctx.lineTo(p.x - cw * 1.65, y - ch * (0.7 + p.seed * 0.12));
+        if (p.seed > 0.25) {
+          ctx.moveTo(p.x + cw * 0.2, y - ch * 0.56);
+          ctx.lineTo(p.x + cw * 1.55, y - ch * 0.56);
+          ctx.lineTo(p.x + cw * 1.55, y - ch * (0.82 - p.seed * 0.08));
+        }
+        ctx.stroke();
+
+        // Main trunk
+        ctx.fillStyle = cactusDark;
+        ctx.beginPath();
+        ctx.roundRect(p.x - cw * 0.55, y - ch, cw * 1.1, ch + 4, cw * 0.55);
+        ctx.fill();
+
+        // Sunlit right rib highlight
+        ctx.fillStyle = cactusLit;
+        ctx.beginPath();
+        ctx.roundRect(p.x + cw * 0.04, y - ch + 2, cw * 0.42, ch, cw * 0.25);
+        ctx.fill();
+
+        // Optional desert blossom on cactus tip
+        if (p.seed > 0.55) {
+          ctx.fillStyle = '#FB7185';
+          ctx.beginPath();
+          ctx.arc(p.x, y - ch - 2, 3.2 * p.scale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (p.type === 'flower') {
+        const fx = p.x + sway * 0.35;
+        const fy = y - 12 * p.scale;
+        ctx.strokeStyle = midGrassShadow;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x, y + 2);
+        ctx.quadraticCurveTo(p.x + sway * 0.15, y - 6 * p.scale, fx, fy);
+        ctx.stroke();
+
+        // Petals + center
+        ctx.fillStyle =
+          p.seed > 0.65
+            ? '#FB7185'
+            : biome.id === 'desert'
+              ? '#FBBF24'
+              : p.seed > 0.32
+                ? '#FEF08A'
+                : '#F8FAFC';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 3.4 * p.scale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#D97706';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 1.4 * p.scale, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.type === 'palm') {
+        // Tall curved Arabian date palm with swaying fronds
+        const h = 76 * p.scale;
+        const lean = (p.seed - 0.5) * 26 + sway * 0.5;
+        const topX = p.x + lean;
+        const topY = y - h;
+        ctx.strokeStyle = '#5C3A21';
+        ctx.lineWidth = 7.5 * p.scale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.x, y + 6);
+        ctx.quadraticCurveTo(p.x + lean * 0.42, y - h * 0.52, topX, topY);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#8B5A2B';
+        ctx.lineWidth = 2.4 * p.scale;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 1.5, y + 4);
+        ctx.quadraticCurveTo(p.x + lean * 0.42 - 1.5, y - h * 0.52, topX - 1, topY);
+        ctx.stroke();
+
+        // 6 graceful fronds
+        const frondAngles = [-2.55, -2.1, -1.65, -0.55, -0.15, 0.3];
+        for (let f = 0; f < frondAngles.length; f++) {
+          const ang = frondAngles[f] + Math.sin(time * 2 + p.seed * 6 + f) * 0.06;
+          const len = (28 + (f % 2) * 8) * p.scale;
+          const ex = topX + Math.cos(ang) * len;
+          const ey = topY + Math.sin(ang) * len + 12 * p.scale;
+          ctx.strokeStyle = f % 2 === 0 ? '#2D6A36' : '#3E8E41';
+          ctx.lineWidth = 4.2 * p.scale;
+          ctx.beginPath();
+          ctx.moveTo(topX, topY);
+          ctx.quadraticCurveTo(
+            topX + Math.cos(ang) * len * 0.55,
+            topY + Math.sin(ang) * len * 0.4 - 7 * p.scale,
+            ex,
+            ey
+          );
+          ctx.stroke();
+        }
+      } else if (p.type === 'lamp') {
+        // Modern Dubai highway curved LED streetlamp with warm amber glow
+        const h = 84 * p.scale;
+        ctx.strokeStyle = '#64748B';
+        ctx.lineWidth = 4.2 * p.scale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.x, y + 4);
+        ctx.lineTo(p.x, y - h * 0.86);
+        ctx.quadraticCurveTo(p.x, y - h, p.x + 18 * p.scale, y - h);
+        ctx.stroke();
+
+        const lx = p.x + 18 * p.scale;
+        const ly = y - h;
+        const glow = ctx.createRadialGradient(lx, ly + 4, 2, lx, ly + 10, 32 * p.scale);
+        glow.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+        glow.addColorStop(0.5, 'rgba(245, 158, 11, 0.22)');
+        glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(lx, ly + 8, 32 * p.scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FEF9C3';
+        ctx.beginPath();
+        ctx.roundRect(lx - 7 * p.scale, ly - 2.5, 14 * p.scale, 5, 2.5);
+        ctx.fill();
+      } else if (p.type === 'arch') {
+        // Heritage Baghdad sandstone archway silhouette beside the road
+        const w = 48 * p.scale;
+        const h = 62 * p.scale;
+        ctx.fillStyle = '#9C6843';
+        ctx.strokeStyle = '#4B2D19';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x - w * 0.5, y + 6);
+        ctx.lineTo(p.x - w * 0.5, y - h);
+        ctx.lineTo(p.x + w * 0.5, y - h);
+        ctx.lineTo(p.x + w * 0.5, y + 6);
+        ctx.lineTo(p.x + w * 0.28, y + 6);
+        ctx.lineTo(p.x + w * 0.28, y - h * 0.48);
+        ctx.quadraticCurveTo(p.x, y - h * 0.88, p.x - w * 0.28, y - h * 0.48);
+        ctx.lineTo(p.x - w * 0.28, y + 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Warm ochre top cornice band
+        ctx.fillStyle = '#D99B43';
+        ctx.fillRect(p.x - w * 0.54, y - h - 5, w * 1.08, 6);
+      }
+    }
+  }
+
+  private drawBridges(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number
+  ): void {
+    // 2.5D extrusion vector pointing into the far-side depth plane
+    const depthX = -10;
+    const depthY = -14;
+
+    for (let i = 0; i < sim.terrain.bridges.length; i++) {
+      const b: BridgeSpan = sim.terrain.bridges[i];
+      if (b.endX < minX - 40 || b.startX > maxX + 40) continue;
+
+      const span = b.endX - b.startX;
+      const pilings = Math.max(4, Math.round(span / 85));
+      const postCount = Math.max(5, Math.floor(span / 46));
+
+      // 1. Far-side (background) trestle pilings & darkened guardrail offset into 2.5D depth
+      for (let p = 1; p < pilings; p++) {
+        const px = b.startX + (span * p) / pilings + depthX;
+        const deckY = sim.terrain.getSurfaceHeight(b.startX + (span * p) / pilings) + depthY;
+        const groundY = sim.terrain.getGroundHeight(b.startX + (span * p) / pilings) + 18;
+
+        ctx.strokeStyle = '#29170D';
+        ctx.lineWidth = 6.5;
+        ctx.beginPath();
+        ctx.moveTo(px - 4, deckY + 8);
+        ctx.lineTo(px - 9, groundY);
+        ctx.moveTo(px + 4, deckY + 8);
+        ctx.lineTo(px + 9, groundY);
+        ctx.stroke();
+
+        // Diagonal cross-tie linking far piling to near piling
+        ctx.strokeStyle = '#331D10';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(px + 3, deckY + 26);
+        ctx.lineTo(px - depthX - 5, deckY - depthY + 46);
+        ctx.stroke();
+      }
+
+      // Far-side shadowed rope guardrail & timber fence posts
+      ctx.strokeStyle = '#6B4E35';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let k = 0; k <= postCount; k++) {
+        const px = b.startX + (span * k) / postCount + depthX;
+        const py = sim.terrain.getSurfaceHeight(b.startX + (span * k) / postCount) + depthY - 24;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      for (let k = 0; k <= postCount; k++) {
+        const rx = b.startX + (span * k) / postCount;
+        const px = rx + depthX;
+        const py = sim.terrain.getSurfaceHeight(rx) + depthY;
+        ctx.fillStyle = '#3B2314';
+        ctx.fillRect(px - 3, py - 28, 6, 30);
+      }
+
+      // 2. Near-side ravine support timber trestle pilings, angled knee-braces & cross-bracing
+      for (let p = 1; p < pilings; p++) {
+        const px = b.startX + (span * p) / pilings;
+        const deckY = sim.terrain.getSurfaceHeight(px);
+        const groundY = sim.terrain.getGroundHeight(px) + 22;
+
+        // Angled knee-brace support planks bracing the underside of the deck!
+        ctx.strokeStyle = '#5E3B23';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(px - 6, deckY + 36);
+        ctx.lineTo(px - 24, deckY + 13);
+        ctx.moveTo(px + 6, deckY + 36);
+        ctx.lineTo(px + 24, deckY + 13);
+        ctx.stroke();
+
+        // Cross braces
+        ctx.strokeStyle = '#4B2D1B';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(px - 7, deckY + 18);
+        ctx.lineTo(px + 10, Math.min(groundY - 12, deckY + 68));
+        ctx.moveTo(px + 7, deckY + 18);
+        ctx.lineTo(px - 10, Math.min(groundY - 12, deckY + 68));
+        ctx.stroke();
+
+        // Main twin pilings
+        ctx.strokeStyle = '#3B2214';
+        ctx.lineWidth = 7.5;
+        ctx.beginPath();
+        ctx.moveTo(px - 5, deckY + 8);
+        ctx.lineTo(px - 11, groundY);
+        ctx.moveTo(px + 5, deckY + 8);
+        ctx.lineTo(px + 11, groundY);
+        ctx.stroke();
+
+        // Sunlit right bevel on timber post
+        ctx.strokeStyle = '#7C5135';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px + 7.5, deckY + 10);
+        ctx.lineTo(px + 13.5, groundY - 4);
+        ctx.stroke();
+      }
+
+      // Bridge abutment stone anchors at both ends (3D bevelled block)
+      for (const endX of [b.startX, b.endX]) {
+        const ey = sim.terrain.getSurfaceHeight(endX);
+        // Far abutment top face
+        ctx.fillStyle = '#78716C';
+        ctx.beginPath();
+        ctx.moveTo(endX - 10, ey - 2);
+        ctx.lineTo(endX - 10 + depthX, ey - 2 + depthY);
+        ctx.lineTo(endX + 10 + depthX, ey - 2 + depthY);
+        ctx.lineTo(endX + 10, ey - 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Front stone face
+        ctx.fillStyle = '#57534E';
+        ctx.strokeStyle = '#292524';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(endX - 10, ey - 2, 20, 24, 3);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 3. Underside shadow soffit + heavy longitudinal support girder underneath deck
+      ctx.strokeStyle = '#2B180D';
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      for (let x = b.startX; x <= b.endX; x += 20) {
+        const y = sim.terrain.getSurfaceHeight(x) + 15;
+        if (x === b.startX) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#54341F';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      for (let x = b.startX; x <= b.endX; x += 20) {
+        const y = sim.terrain.getSurfaceHeight(x) + 13;
+        if (x === b.startX) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // 4. 2.5D Extruded Wooden Planks: angled wide road top-surface + thick dark front fascia
+      const plankW = 17;
+      let plankIdx = 0;
+      for (let x = b.startX; x < b.endX; x += plankW) {
+        const x2 = Math.min(b.endX, x + plankW - 2.2);
+        const y1 = sim.terrain.getSurfaceHeight(x);
+        const y2 = sim.terrain.getSurfaceHeight(x2);
+
+        // Angled 2.5D top plank driving deck (receding back-left along depthX/depthY)
+        ctx.fillStyle = plankIdx % 2 === 0 ? '#AE764A' : '#9C653D';
+        ctx.strokeStyle = '#4A2C19';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(x, y1);
+        ctx.lineTo(x + depthX, y1 + depthY);
+        ctx.lineTo(x2 + depthX, y2 + depthY);
+        ctx.lineTo(x2, y2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Subtle tire-wear track darkening across bridge deck center
+        ctx.fillStyle = 'rgba(42, 22, 10, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(x + depthX * 0.25, y1 + depthY * 0.25);
+        ctx.lineTo(x + depthX * 0.68, y1 + depthY * 0.68);
+        ctx.lineTo(x2 + depthX * 0.68, y2 + depthY * 0.68);
+        ctx.lineTo(x2 + depthX * 0.25, y2 + depthY * 0.25);
+        ctx.closePath();
+        ctx.fill();
+
+        // Visible thick front fascia / side edge of plank (darker depth shading)
+        ctx.fillStyle = plankIdx % 2 === 0 ? '#784A2B' : '#683E23';
+        ctx.strokeStyle = '#331D10';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y2 + 13);
+        ctx.lineTo(x, y1 + 13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp sunlit front bevel rim catching light between deck and side face
+        ctx.strokeStyle = '#D9A477';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 1, y1 + 1.2);
+        ctx.lineTo(x2 - 1, y2 + 1.2);
+        ctx.stroke();
+
+        // Iron bolt dot on front beam face
+        ctx.fillStyle = '#292524';
+        ctx.beginPath();
+        ctx.arc((x + x2) * 0.5, (y1 + y2) * 0.5 + 6.5, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        plankIdx++;
+      }
+
+      // 5. Front timber guardrail posts & taut twin guide ropes
+      ctx.strokeStyle = '#B8916A';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      for (let k = 0; k <= postCount; k++) {
+        const px = b.startX + (span * k) / postCount;
+        const py = sim.terrain.getSurfaceHeight(px) - 23;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#8C6443';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let k = 0; k <= postCount; k++) {
+        const px = b.startX + (span * k) / postCount;
+        const py = sim.terrain.getSurfaceHeight(px) - 11;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      for (let k = 0; k <= postCount; k++) {
+        const px = b.startX + (span * k) / postCount;
+        const py = sim.terrain.getSurfaceHeight(px);
+        ctx.fillStyle = '#543520';
+        ctx.fillRect(px - 3.5, py - 28, 7, 30);
+        ctx.fillStyle = '#8C5E3C';
+        ctx.fillRect(px + 0.5, py - 28, 2.5, 28);
+      }
+    }
+  }
+
+  private drawTerrain(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    biome: BiomeConfig,
+    patterns: BiomePatterns,
+    minX: number,
+    maxX: number,
+    bottomY: number,
+    time: number
+  ): void {
+    const step = 12;
+    const startX = Math.floor(minX / step) * step - step;
+    const endX = Math.ceil(maxX / step) * step + step;
+
+    const pts: { x: number; y: number }[] = [];
+    for (let x = startX; x <= endX; x += step) {
+      pts.push({ x, y: sim.terrain.getGroundHeight(x) });
+    }
+    if (pts.length < 2) return;
+
+    // BAND A/B BASE: Upper soil layer filled with procedural hand-painted grain pattern
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, bottomY);
+    for (let i = 0; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.lineTo(pts[pts.length - 1].x, bottomY);
+    ctx.closePath();
+    ctx.fillStyle = patterns.soil ?? biome.dirtTop;
+    ctx.fill();
+
+    // BAND B: Darker rocky subsoil band starting unevenly ~30px below the turf
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, bottomY);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const wave = Math.sin(p.x * 0.017) * 9 + Math.cos(p.x * 0.041) * 5;
+      ctx.lineTo(p.x, p.y + 32 + wave);
+    }
+    ctx.lineTo(pts[pts.length - 1].x, bottomY);
+    ctx.closePath();
+    ctx.fillStyle = patterns.subsoil ?? biome.dirtMid;
+    ctx.fill();
+
+    // BAND C: Deep dark-earth bedrock gradient fading smoothly toward bottom of viewport
+    const bedrockGrad = ctx.createLinearGradient(0, sim.cameraY + 60, 0, bottomY);
+    bedrockGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    bedrockGrad.addColorStop(0.42, 'rgba(12, 8, 6, 0.42)');
+    bedrockGrad.addColorStop(1, biome.dirtDeep);
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, bottomY);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const wave = Math.sin(p.x * 0.011 + 1.4) * 14;
+      ctx.lineTo(p.x, p.y + 92 + wave);
+    }
+    ctx.lineTo(pts[pts.length - 1].x, bottomY);
+    ctx.closePath();
+    ctx.fillStyle = bedrockGrad;
+    ctx.fill();
+
+    // Subtle darker diagonal rock strata lines sweeping across the subsoil
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
+    ctx.lineWidth = 2.2;
+    const strataStep = 130;
+    const firstStrata = Math.floor(startX / strataStep);
+    const lastStrata = Math.ceil(endX / strataStep);
+    ctx.beginPath();
+    for (let sx = firstStrata; sx <= lastStrata; sx++) {
+      const wx = sx * strataStep + hash2D(sx, 91) * 55;
+      const topY = sim.terrain.getGroundHeight(wx);
+      const y1 = topY + 62 + hash2D(sx, 97) * 58;
+      if (y1 > bottomY) continue;
+      const len = 72 + hash2D(sx, 103) * 76;
+      const slope = 0.22 + hash2D(sx, 107) * 0.18;
+      ctx.moveTo(wx, y1);
+      ctx.lineTo(wx + len * 0.5, y1 + len * slope * 0.45 + 3);
+      ctx.lineTo(wx + len, y1 + len * slope);
+    }
+    ctx.stroke();
+
+    // Embedded boulders, pebbles, sunlit stone highlights & branching roots under the grass lip
+    const cell = 88;
+    const firstCellX = Math.floor(startX / cell);
+    const lastCellX = Math.ceil(endX / cell);
+
+    for (let cx = firstCellX; cx <= lastCellX; cx++) {
+      const worldX = cx * cell;
+
+      // Branching dark root tendrils descending beneath grass lip
+      const rootRoll = hash2D(cx, 313);
+      if (rootRoll < 0.68) {
+        const rx = worldX + hash2D(cx, 317) * cell;
+        const ry = sim.terrain.getGroundHeight(rx) + 8;
+        ctx.strokeStyle = 'rgba(26, 15, 9, 0.52)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.quadraticCurveTo(rx - 7, ry + 16, rx + 4, ry + 28 + rootRoll * 16);
+        ctx.moveTo(rx - 2, ry + 11);
+        ctx.lineTo(rx - 11, ry + 22);
+        ctx.moveTo(rx + 1, ry + 18);
+        ctx.lineTo(rx + 10, ry + 26);
+        ctx.stroke();
+      }
+
+      // Larger embedded faceted bedrock boulders (sporadic high-craft landmarks in soil)
+      const boulderRoll = hash2D(cx, 409);
+      if (boulderRoll > 0.64) {
+        const bx = worldX + hash2D(cx, 419) * cell;
+        const by = sim.terrain.getGroundHeight(bx) + 74 + hash2D(cx, 431) * 95;
+        if (by < bottomY - 12) {
+          const bw = 20 + (boulderRoll - 0.64) * 58;
+          const bh = 12 + (boulderRoll - 0.64) * 30;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.beginPath();
+          ctx.moveTo(bx - bw, by + bh * 0.45);
+          ctx.lineTo(bx - bw * 0.55, by - bh * 0.82);
+          ctx.lineTo(bx + bw * 0.25, by - bh);
+          ctx.lineTo(bx + bw, by - bh * 0.2);
+          ctx.lineTo(bx + bw * 0.72, by + bh * 0.85);
+          ctx.lineTo(bx - bw * 0.45, by + bh * 0.9);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = mixHex(biome.rockColor, biome.dirtDeep, 0.22);
+          ctx.beginPath();
+          ctx.moveTo(bx - bw * 0.94, by + bh * 0.35);
+          ctx.lineTo(bx - bw * 0.52, by - bh * 0.8);
+          ctx.lineTo(bx + bw * 0.22, by - bh * 0.95);
+          ctx.lineTo(bx + bw * 0.92, by - bh * 0.22);
+          ctx.lineTo(bx + bw * 0.66, by + bh * 0.72);
+          ctx.lineTo(bx - bw * 0.42, by + bh * 0.78);
+          ctx.closePath();
+          ctx.fill();
+
+          // Sunlit upper boulder facet
+          ctx.fillStyle = 'rgba(255, 248, 230, 0.14)';
+          ctx.beginPath();
+          ctx.moveTo(bx - bw * 0.52, by - bh * 0.8);
+          ctx.lineTo(bx + bw * 0.22, by - bh * 0.95);
+          ctx.lineTo(bx + bw * 0.92, by - bh * 0.22);
+          ctx.lineTo(bx + bw * 0.12, by - bh * 0.18);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Varied embedded stones & stratified soil cracks
+      for (let row = 0; row < 3; row++) {
+        const r1 = hash2D(cx, row * 19 + 5);
+        const r2 = hash2D(cx, row * 31 + 17);
+        const rx = worldX + r1 * cell;
+        const localTopY = sim.terrain.getGroundHeight(rx);
+        const ry = localTopY + 34 + row * 64 + r2 * 28;
+        if (ry > bottomY) continue;
+
+        if (row === 1 && r2 > 0.62) {
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.26)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(rx - 18, ry - 4);
+          ctx.lineTo(rx - 2, ry + 2);
+          ctx.lineTo(rx + 16, ry - 3);
+          ctx.stroke();
+          continue;
+        }
+
+        const radX = 8 + r1 * 15;
+        const radY = 4.5 + r2 * 7.5;
+        const rot = (r1 - 0.5) * 0.55;
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(rx, ry + 2, radX, radY, rot, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = row === 0 ? biome.rockColor : mixHex(biome.rockColor, biome.dirtDeep, 0.42);
+        ctx.beginPath();
+        ctx.ellipse(rx, ry, radX * 0.94, radY * 0.92, rot, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 250, 235, 0.12)';
+        ctx.beginPath();
+        ctx.ellipse(rx - radX * 0.15, ry - radY * 0.35, radX * 0.55, radY * 0.34, rot, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 2.5D EXTRUDED HILLSIDE ROAD RIBBON (receding gently behind the front collision edge)
+    const roadBackOffsetY = -17;
+    const roadFarGrassTopY = -21;
+
+    // Far-side grassy verge strip framing the back edge of the 2.5D track
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y + roadFarGrassTopY);
+      else ctx.lineTo(p.x, p.y + roadFarGrassTopY);
+    }
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      ctx.lineTo(p.x, p.y + roadBackOffsetY + 2);
+    }
+    ctx.closePath();
+    ctx.fillStyle = mixHex(biome.grassTop, biome.fogColor, 0.22);
+    ctx.fill();
+
+    // Subtle recessed far-side sunlit verge highlight
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y + roadFarGrassTopY);
+      else ctx.lineTo(p.x, p.y + roadFarGrassTopY);
+    }
+    ctx.strokeStyle = mixHex(biome.grassHighlight, biome.fogColor, 0.24);
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Angled 2.5D dirt/gravel/sand/snow track surface ribbon where the vehicle drives
+    const trackSurfaceBase =
+      biome.id === 'desert'
+        ? '#D19147'
+        : biome.id === 'forest'
+          ? '#6D5B47'
+          : biome.id === 'snow'
+            ? '#BFD9EE'
+            : '#A87D51';
+    const trackSurfaceLit =
+      biome.id === 'desert'
+        ? '#EAB267'
+        : biome.id === 'forest'
+          ? '#826E58'
+          : biome.id === 'snow'
+            ? '#E6F3FC'
+            : '#C49A6B';
+
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y + roadBackOffsetY);
+      else ctx.lineTo(p.x, p.y + roadBackOffsetY);
+    }
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      ctx.lineTo(p.x, p.y - 1.5);
+    }
+    ctx.closePath();
+    ctx.fillStyle = trackSurfaceBase;
+    ctx.fill();
+
+    // Sunlit center crown along the 2.5D road ribbon
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y - 11);
+      else ctx.lineTo(p.x, p.y - 11);
+    }
+    ctx.strokeStyle = trackSurfaceLit;
+    ctx.lineWidth = 5.5;
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = 0.55;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Dual recessed tire-rut wheel tracks along the extruded 2.5D road surface
+    ctx.strokeStyle = 'rgba(42, 24, 12, 0.24)';
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    for (const rutOffset of [-13.5, -6.2]) {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (i === 0) ctx.moveTo(p.x, p.y + rutOffset);
+        else ctx.lineTo(p.x, p.y + rutOffset);
+      }
+      ctx.stroke();
+    }
+
+    // Scattered fine gravel specks & track stones resting on the 2.5D road surface
+    const gravelStep = 28;
+    const firstGravel = Math.floor(startX / gravelStep);
+    const lastGravel = Math.ceil(endX / gravelStep);
+    for (let gi = firstGravel; gi <= lastGravel; gi++) {
+      const gr = hash2D(gi, 521);
+      if (gr < 0.35) continue;
+      const gx = gi * gravelStep + hash2D(gi, 523) * gravelStep;
+      if (sim.terrain.getBridgeAt(gx)) continue;
+      const gy = sim.terrain.getGroundHeight(gx) - 4.5 - hash2D(gi, 541) * 11;
+      ctx.fillStyle = gr > 0.72 ? 'rgba(255, 244, 224, 0.32)' : 'rgba(38, 22, 12, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(gx, gy, 2.2 + (gr - 0.35) * 3.5, 1.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle far-side swaying grass blades lining the back edge of the road
+    const tuftStep = 20;
+    const firstTuft = Math.floor(startX / tuftStep);
+    const lastTuft = Math.ceil(endX / tuftStep);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = mixHex(biome.grassTop, biome.fogColor, 0.24);
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    for (let idx = firstTuft; idx <= lastTuft; idx++) {
+      const tx = idx * tuftStep + 7;
+      if (sim.terrain.getBridgeAt(tx)) continue;
+      const r = hash2D(idx, 131);
+      if (r > 0.62) continue;
+      const ty = sim.terrain.getGroundHeight(tx) + roadFarGrassTopY + 1;
+      const sway = Math.sin(time * 2.2 + idx * 0.65) * 2;
+      const h1 = 5.5 + r * 7;
+      ctx.moveTo(tx, ty);
+      ctx.quadraticCurveTo(tx + sway * 0.4, ty - h1 * 0.6, tx - 2 + sway, ty - h1);
+    }
+    ctx.stroke();
+
+    // BEVELLED FRONT CLIFF-EDGE SHADOW cast sharply onto rocky subsoil below overhang
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const scallop = Math.sin(p.x * 0.085) * 3.4;
+      if (i === 0) ctx.moveTo(p.x, p.y + 15.5 + scallop);
+      else ctx.lineTo(p.x, p.y + 15.5 + scallop);
+    }
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.lineWidth = 12;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Dark bevelled under-lip cliff edge separating turf overhang from dirt cross-section
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y + 4);
+      else ctx.lineTo(p.x, p.y + 4);
+    }
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      const scallop = Math.sin(p.x * 0.085) * 3.6 + Math.cos(p.x * 0.19) * 1.6;
+      ctx.lineTo(p.x, p.y + 14.5 + scallop);
+    }
+    ctx.closePath();
+    ctx.fillStyle = mixHex(biome.grassShadow, '#0A120C', 0.45);
+    ctx.fill();
+
+    // BAND A: Bevelled Front Overhanging Grass Turf Cap (rich 3D thickness)
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y - 3.5);
+      else ctx.lineTo(p.x, p.y - 3.5);
+    }
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      const scallop = Math.sin(p.x * 0.085) * 3.2 + Math.cos(p.x * 0.19) * 1.4;
+      ctx.lineTo(p.x, p.y + 10.5 + scallop);
+    }
+    ctx.closePath();
+    ctx.fillStyle = biome.grassShadow;
+    ctx.fill();
+
+    // Inner lush front-verge grass turf ribbon
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y - 3.5);
+      else ctx.lineTo(p.x, p.y - 3.5);
+    }
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      const scallop = Math.sin(p.x * 0.085) * 2.2;
+      ctx.lineTo(p.x, p.y + 5.2 + scallop);
+    }
+    ctx.closePath();
+    ctx.fillStyle = biome.grassTop;
+    ctx.fill();
+
+    // Crisp sunlit bevel rim along the front track edge
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i === 0) ctx.moveTo(p.x, p.y - 3);
+      else ctx.lineTo(p.x, p.y - 3);
+    }
+    ctx.strokeStyle = biome.grassHighlight;
+    ctx.lineWidth = 2.8;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Deeper shaded back grass blades along front verge
+    ctx.strokeStyle = biome.grassTop;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    for (let idx = firstTuft; idx <= lastTuft; idx++) {
+      const tx = idx * tuftStep;
+      if (sim.terrain.getBridgeAt(tx)) continue;
+      const r = hash2D(idx, 17);
+      if (r > 0.78) continue;
+      const ty = sim.terrain.getGroundHeight(tx);
+      const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.5;
+      const h1 = 6.5 + r * 8.5;
+      ctx.moveTo(tx - 2, ty - 1.5);
+      ctx.quadraticCurveTo(tx - 3 + sway * 0.5, ty - 2 - h1 * 0.6, tx - 5 + sway, ty - 2 - h1);
+    }
+    ctx.stroke();
+
+    // Sunlit foreground swaying grass tufts along front cliff lip
+    ctx.strokeStyle = biome.grassHighlight;
+    ctx.lineWidth = 1.85;
+    ctx.beginPath();
+    for (let idx = firstTuft; idx <= lastTuft; idx++) {
+      const tx = idx * tuftStep;
+      if (sim.terrain.getBridgeAt(tx)) continue;
+      const r = hash2D(idx, 17);
+      if (r > 0.76) continue;
+      const ty = sim.terrain.getGroundHeight(tx);
+      const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.6;
+      const h1 = 6 + r * 8;
+      const h2 = 5 + hash2D(idx, 29) * 6.5;
+      ctx.moveTo(tx, ty - 2);
+      ctx.quadraticCurveTo(tx + sway * 0.4, ty - 2 - h1 * 0.55, tx - 2.5 + sway, ty - 2 - h1);
+      ctx.moveTo(tx + 2.5, ty - 2);
+      ctx.quadraticCurveTo(tx + 4 + sway * 0.5, ty - 2 - h2 * 0.55, tx + 6 + sway * 1.1, ty - 2 - h2);
+    }
+    ctx.stroke();
+
+    // Subtle meadow micro-flowers nestled into grass tufts
+    for (let idx = firstTuft; idx <= lastTuft; idx++) {
+      const fr = hash2D(idx, 73);
+      if (fr < 0.85) continue;
+      const fx = idx * tuftStep + 4;
+      if (sim.terrain.getBridgeAt(fx)) continue;
+      const fy = sim.terrain.getGroundHeight(fx) - 7 - (fr - 0.85) * 26;
+      const sway = Math.sin(time * 2.5 + idx * 0.72) * 2.1;
+      ctx.fillStyle =
+        fr > 0.94 ? '#FB7185' : fr > 0.89 ? '#FEF08A' : biome.id === 'desert' ? '#FDBA74' : '#F8FAFC';
+      ctx.beginPath();
+      ctx.arc(fx + sway, fy, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawDistanceSigns(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number
+  ): void {
+    const firstHundred = Math.max(1, Math.floor((minX - 40) / (100 * PIXELS_PER_METER)));
+    const lastHundred = Math.ceil((maxX + 40) / (100 * PIXELS_PER_METER));
+
+    for (let h = firstHundred; h <= lastHundred; h++) {
+      const meters = h * 100;
+      const sx = 40 + meters * PIXELS_PER_METER;
+      // Avoid overlapping directly with the stage finish archway
+      if (Math.abs(sx - sim.terrain.finishX) < 110) continue;
+      // Plant distance sign on the far verge behind the 2.5D road surface
+      const sy = sim.terrain.getSurfaceHeight(sx) - 14;
+
+      // Ground contact shadow on far verge
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(sx - 3, sy + 2, 17, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Weathered timber post with sunlit side
+      ctx.fillStyle = '#4B3221';
+      ctx.fillRect(sx - 4.5, sy - 60, 9, 64);
+      ctx.fillStyle = '#714D34';
+      ctx.fillRect(sx + 1, sy - 60, 3, 62);
+
+      // Painted wooden signboard with horizontal plank wood-grain lines
+      ctx.fillStyle = '#E8D3AD';
+      ctx.strokeStyle = '#3E281A';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.roundRect(sx - 31, sy - 82, 62, 29, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle painted wood grain streaks
+      ctx.strokeStyle = 'rgba(110, 72, 42, 0.25)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(sx - 28, sy - 74);
+      ctx.lineTo(sx + 28, sy - 74);
+      ctx.moveTo(sx - 28, sy - 62);
+      ctx.lineTo(sx + 28, sy - 62);
+      ctx.stroke();
+
+      // Corner nail rivets
+      ctx.fillStyle = '#3E281A';
+      for (const [nx, ny] of [
+        [-25, -77],
+        [25, -77],
+        [-25, -58],
+        [25, -58],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(sx + nx, sy + ny, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Crisp distance label
+      ctx.fillStyle = '#2A1A10';
+      ctx.font = '800 15px "Barlow Condensed", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${meters}m`, sx, sy - 67);
+    }
+  }
+
+  /**
+   * Visible waving Best Distance Ghost Marker flag at the player's previous personal record.
+   */
+  private drawBestDistanceFlag(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    const prevBest = sim.previousBestMeters;
+    if (prevBest < 15) return;
+    const fx = 40 + prevBest * PIXELS_PER_METER;
+    if (fx < minX - 100 || fx > maxX + 100) return;
+    if (Math.abs(fx - sim.terrain.finishX) < 90) return;
+
+    const fy = sim.terrain.getSurfaceHeight(fx) - 14;
+    const wave = Math.sin(time * 6.5) * 4.5;
+    const passed = sim.passedBestFlag;
+
+    ctx.save();
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.beginPath();
+    ctx.ellipse(fx - 2, fy + 2, 16, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vertical dashed ghost line on track
+    ctx.strokeStyle = passed ? 'rgba(52, 211, 153, 0.55)' : 'rgba(251, 191, 36, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(fx, fy + 16);
+    ctx.lineTo(fx, fy - 115);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Metallic pole
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillRect(fx - 2.5, fy - 104, 5, 108);
+    ctx.fillStyle = passed ? '#34D399' : '#FBBF24';
+    ctx.beginPath();
+    ctx.arc(fx, fy - 106, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Waving pennant banner
+    ctx.fillStyle = passed ? '#10B981' : '#F59E0B';
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(fx + 2, fy - 102);
+    ctx.quadraticCurveTo(fx + 38, fy - 104 + wave, fx + 74, fy - 98 - wave * 0.6);
+    ctx.lineTo(fx + 66, fy - 86 - wave * 0.4);
+    ctx.lineTo(fx + 74, fy - 74 - wave * 0.6);
+    ctx.quadraticCurveTo(fx + 38, fy - 76 + wave, fx + 2, fy - 74);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Arabic record label
+    ctx.fillStyle = '#090E14';
+    ctx.font = '800 12px "Cairo", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`أفضل ${prevBest}m`, fx + 36, fy - 88 + wave * 0.25);
+    ctx.restore();
+  }
+
+  /**
+   * 2.5D Checkered Finish Line Archway & Celebratory Track Tape at stage target distance.
+   */
+  private drawCheckpointGates(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    const cps = sim.terrain.checkpoints;
+    if (cps.length === 0) return;
+
+    for (let i = 0; i < cps.length; i++) {
+      const cp = cps[i];
+      if (cp.x < minX - 160 || cp.x > maxX + 160) continue;
+
+      const fy = sim.terrain.getSurfaceHeight(cp.x);
+      const archH = 136;
+      const pulse = 0.72 + Math.sin(time * 6 + cp.index) * 0.25;
+      const accent = cp.passed ? '#22C55E' : '#38BDF8';
+
+      ctx.save();
+      // Far pillar
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(cp.x - 14, fy - 14 - archH, 10, archH + 4);
+      // Glowing light beam between pillars
+      const beamGrad = ctx.createLinearGradient(cp.x, fy - archH, cp.x, fy);
+      beamGrad.addColorStop(0, cp.passed ? 'rgba(34,197,94,0.34)' : 'rgba(56,189,248,0.38)');
+      beamGrad.addColorStop(1, 'rgba(56,189,248,0.03)');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(cp.x - 10, fy - archH, 22, archH);
+
+      // Front pillar
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(cp.x + 2, fy - archH, 11, archH + 6);
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = pulse;
+      ctx.fillRect(cp.x + 5, fy - archH + 6, 4, archH - 12);
+      ctx.globalAlpha = 1;
+
+      // Overhead glowing checkpoint badge
+      ctx.fillStyle = '#0F172A';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.roundRect(cp.x - 46, fy - archH - 18, 92, 32, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = cp.passed ? '#86EFAC' : '#E0F2FE';
+      ctx.font = '800 13px "Cairo", "Barlow Condensed", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cp.passed ? '✓ تم العبور' : `+${cp.bonusSeconds}s وقت`, cp.x, fy - archH - 2);
+      ctx.restore();
+    }
+  }
+
+  private drawFinishArchway(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    const fx = sim.terrain.finishX;
+    if (!Number.isFinite(fx) || fx < minX - 180 || fx > maxX + 180) return;
+
+    const fy = sim.terrain.getSurfaceHeight(fx);
+    const farY = fy - 16;
+    const archH = 148;
+    const wave = Math.sin(time * 5.2) * 5;
+
+    ctx.save();
+
+    // 1. Checkered paint strip across the 2.5D road ribbon
+    const sqW = 8;
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 3; col++) {
+        ctx.fillStyle = (row + col) % 2 === 0 ? '#F8FAFC' : '#0F172A';
+        ctx.fillRect(fx - 12 + col * sqW, fy - 16 + row * 7, sqW, 7);
+      }
+    }
+
+    // 2. Far-side pillar (2.5D depth behind the road)
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(fx - 14, farY - archH, 11, archH + 4);
+    ctx.fillStyle = '#64748B';
+    ctx.fillRect(fx - 11, farY - archH, 3, archH);
+
+    // 3. Overhead 2.5D gantry truss & checkered banner
+    const bannerW = 114;
+    const bannerH = 38;
+    const bx = fx - bannerW / 2;
+    const by = farY - archH - 8;
+
+    // Banner shadow & backing
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bannerW, bannerH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Top & bottom checkered borders on the archway banner
+    const cell = 9.5;
+    const cols = Math.floor((bannerW - 10) / cell);
+    for (let c = 0; c < cols; c++) {
+      ctx.fillStyle = c % 2 === 0 ? '#F8FAFC' : '#1E293B';
+      ctx.fillRect(bx + 5 + c * cell, by + 3, cell, 6);
+      ctx.fillStyle = c % 2 === 1 ? '#F8FAFC' : '#1E293B';
+      ctx.fillRect(bx + 5 + c * cell, by + bannerH - 9, cell, 6);
+    }
+
+    // Crisp Arabic "النهاية" archway text
+    ctx.fillStyle = '#FDE047';
+    ctx.font = '900 18px "Cairo", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('النهاية', fx, by + bannerH / 2 + 1);
+
+    // Waving checkered flag atop the archway
+    const flagBaseX = fx;
+    const flagBaseY = by;
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(flagBaseX - 2, flagBaseY - 34, 4, 34);
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.moveTo(flagBaseX + 2, flagBaseY - 33);
+    ctx.quadraticCurveTo(flagBaseX + 22, flagBaseY - 36 + wave, flagBaseX + 42, flagBaseY - 30 - wave * 0.5);
+    ctx.lineTo(flagBaseX + 38, flagBaseY - 14 - wave * 0.5);
+    ctx.quadraticCurveTo(flagBaseX + 20, flagBaseY - 18 + wave, flagBaseX + 2, flagBaseY - 15);
+    ctx.closePath();
+    ctx.fill();
+
+    // 4. Front-side pillar (red/white racing stripes)
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(fx + 5, fy - archH + 14, 11, archH - 12);
+    ctx.fillStyle = '#EF4444';
+    for (let s = 0; s < 5; s++) {
+      ctx.fillRect(fx + 5, fy - archH + 22 + s * 24, 11, 10);
+    }
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(fx + 5, fy - archH + 14, 11, archH - 12);
+
+    ctx.restore();
+  }
+
+  private drawCollectibles(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    // Spinning 3D-Like Gold Coins with extruded metallic rim & sweeping specular shimmer glint
+    for (let i = 0; i < sim.terrain.coins.length; i++) {
+      const c = sim.terrain.coins[i];
+      if (c.collected) continue;
+      if (c.x < minX - 40) continue;
+      if (c.x > maxX + 40) break;
+
+      const bob = c.magnetized ? 0 : Math.sin(time * 4 + c.phase) * 4.2;
+      const cy = c.y + bob;
+      const spin = Math.cos(time * 4.6 + c.phase);
+      const scaleX = Math.max(0.18, Math.abs(spin));
+      const edgeDir = spin >= 0 ? -1 : 1;
+      const r = c.value >= 500 ? 18.5 : c.value >= 100 ? 16.5 : c.value >= 25 ? 15 : 13.5;
+
+      // Subtle warm golden aura behind coins
+      if (c.value >= 25) {
+        ctx.fillStyle = c.value >= 100 ? 'rgba(253, 224, 71, 0.2)' : 'rgba(250, 204, 21, 0.1)';
+        ctx.beginPath();
+        ctx.arc(c.x, cy, r * 1.48, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const rimColor =
+        c.value >= 500 ? '#EA580C' : c.value >= 100 ? '#D97706' : '#B45309';
+      const sideThicknessColor =
+        c.value >= 500 ? '#9A3412' : c.value >= 100 ? '#92400E' : '#78350F';
+      const faceColor =
+        c.value >= 500 ? '#FEF08A' : c.value >= 100 ? '#FDE047' : '#FACC15';
+
+      // 3D extruded coin edge thickness (most visible when coin turns sideways!)
+      const thickness = (1 - scaleX) * 4.8 + 1.4;
+      ctx.save();
+      ctx.translate(c.x + edgeDir * thickness, cy);
+      ctx.scale(scaleX, 1);
+      ctx.fillStyle = sideThicknessColor;
+      ctx.strokeStyle = '#451A03';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Main front coin face
+      ctx.save();
+      ctx.translate(c.x, cy);
+      ctx.scale(scaleX, 1);
+
+      ctx.fillStyle = rimColor;
+      ctx.strokeStyle = '#451A03';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner embossed face
+      ctx.fillStyle = faceColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner embossed gold ring
+      ctx.strokeStyle = 'rgba(180, 83, 9, 0.45)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.66, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Animated sweeping specular shimmer glint across coin face
+      const shimmerSweep = ((time * 1.45 + c.phase * 0.35) % 1.6) - 0.8;
+      if (Math.abs(shimmerSweep) < 0.55) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+        ctx.beginPath();
+        ctx.ellipse(
+          shimmerSweep * r * 1.1,
+          -r * 0.15,
+          r * 0.2,
+          r * 0.62,
+          0.35,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.24, -r * 0.3, r * 0.3, r * 0.17, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (scaleX > 0.48) {
+        ctx.fillStyle = '#78350F';
+        ctx.font = `800 ${c.value >= 100 ? 11 : 12.5}px "Barlow Condensed", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(c.value), 0, 0.5);
+      }
+      ctx.restore();
+
+      // Crisp 4-point star glint flashing periodically at coin rim
+      const starPulse = Math.sin(time * 5.2 + c.phase * 2.1);
+      if (starPulse > 0.72) {
+        const sparkR = (starPulse - 0.72) * 18;
+        const sx = c.x + r * 0.52 * scaleX;
+        const sy = cy - r * 0.58;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - sparkR);
+        ctx.lineTo(sx + sparkR * 0.28, sy - sparkR * 0.28);
+        ctx.lineTo(sx + sparkR, sy);
+        ctx.lineTo(sx + sparkR * 0.28, sy + sparkR * 0.28);
+        ctx.lineTo(sx, sy + sparkR);
+        ctx.lineTo(sx - sparkR * 0.28, sy + sparkR * 0.28);
+        ctx.lineTo(sx - sparkR, sy);
+        ctx.lineTo(sx - sparkR * 0.28, sy - sparkR * 0.28);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Glossy Red Fuel Cans with dual-ring pulsing crimson beacon aura + buoyant float
+    for (let i = 0; i < sim.terrain.fuelCans.length; i++) {
+      const f = sim.terrain.fuelCans[i];
+      if (f.collected) continue;
+      if (f.x < minX - 60) continue;
+      if (f.x > maxX + 60) break;
+
+      const bob = Math.sin(time * 3.8 + f.bobPhase) * 5.5;
+      const tilt = Math.sin(time * 2.6 + f.bobPhase) * 0.06;
+      const fy = f.y + bob;
+      const pulse = 0.84 + 0.18 * Math.sin(time * 5.5 + f.bobPhase);
+      const ringPhase = (time * 1.15 + f.bobPhase * 0.25) % 1;
+
+      ctx.save();
+      ctx.translate(f.x, fy);
+
+      // Expanding pulsing crimson radar aura ring so player spots fuel cans effortlessly
+      ctx.strokeStyle = `rgba(248, 113, 113, ${((1 - ringPhase) * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22 + ringPhase * 28, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Warm pulsing red core halo glow
+      const glow = ctx.createRadialGradient(0, 0, 5, 0, 0, 44 * pulse);
+      glow.addColorStop(0, 'rgba(239, 68, 68, 0.56)');
+      glow.addColorStop(0.55, 'rgba(239, 68, 68, 0.22)');
+      glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(tilt);
+
+      // Pouring nozzle spout
+      ctx.fillStyle = '#FACC15';
+      ctx.strokeStyle = '#450A0A';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(7, -15);
+      ctx.lineTo(16, -23);
+      ctx.lineTo(19, -19.5);
+      ctx.lineTo(11, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Top grip handle
+      ctx.strokeStyle = '#7F1D1D';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(-10, -22, 14, 7.5, 2.5);
+      ctx.stroke();
+
+      // Metallic red jerrycan body gradient
+      const canGrad = ctx.createLinearGradient(-14, -15, 14, 17);
+      canGrad.addColorStop(0, '#EF4444');
+      canGrad.addColorStop(0.55, '#DC2626');
+      canGrad.addColorStop(1, '#991B1B');
+      ctx.fillStyle = canGrad;
+      ctx.strokeStyle = '#3B0707';
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      ctx.roundRect(-15, -15, 30, 33, 5.5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Yellow label stripe
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(-13, -2, 26, 9.5);
+      ctx.fillStyle = '#7F1D1D';
+      ctx.font = '800 9.5px "Barlow Condensed", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FUEL', 0, 3.2);
+
+      // Glossy specular highlight strip
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.beginPath();
+      ctx.roundRect(-11.5, -12.5, 4.5, 26, 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // 3. Rare Faceted Cyan/Violet Gems high above crests
+    for (let i = 0; i < sim.terrain.gems.length; i++) {
+      const g = sim.terrain.gems[i];
+      if (g.collected || g.x < minX - 50 || g.x > maxX + 50) continue;
+
+      const bob = Math.sin(time * 3.8 + g.phase) * 7;
+      const spinScale = 0.72 + Math.abs(Math.cos(time * 2.6 + g.phase)) * 0.28;
+      const gy = g.baseY + bob;
+
+      ctx.save();
+      ctx.translate(g.x, gy);
+
+      // Radiant crystalline halo
+      const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, 30);
+      halo.addColorStop(0, 'rgba(34, 211, 238, 0.52)');
+      halo.addColorStop(0.55, 'rgba(139, 92, 246, 0.22)');
+      halo.addColorStop(1, 'rgba(34, 211, 238, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.scale(spinScale, 1);
+
+      // Outer diamond silhouette
+      const gemGrad = ctx.createLinearGradient(-14, -18, 14, 18);
+      gemGrad.addColorStop(0, '#E0F2FE');
+      gemGrad.addColorStop(0.35, '#22D3EE');
+      gemGrad.addColorStop(0.75, '#0284C7');
+      gemGrad.addColorStop(1, '#7C3AED');
+      ctx.fillStyle = gemGrad;
+      ctx.strokeStyle = '#ECFEFF';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.lineTo(15, -4);
+      ctx.lineTo(0, 18);
+      ctx.lineTo(-15, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner bright facet
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.lineTo(7, -4);
+      ctx.lineTo(0, 4);
+      ctx.lineTo(-7, -4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  private drawVehicleGroundShadow(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
+    const b = sim.body;
+    const groundY = sim.terrain.getSurfaceHeight(b.x);
+    const norm = sim.terrain.getSurfaceNormal(b.x);
+    const altitude = Math.max(0, groundY - (b.y + 34));
+    const fade = Math.max(0.06, 0.48 * Math.exp(-altitude / 155));
+    const widthScale = 1 + Math.min(0.68, altitude / 230);
+    const slopeAngle = Math.atan2(norm.nx, -norm.ny);
+    // Directional sunlight comes from upper-right -> cast shadow slightly left & across the 2.5D extruded road
+    const dirShiftX = -7 - Math.min(26, altitude * 0.14);
+    const roadCenterYOffset = -5;
+
+    ctx.save();
+    ctx.translate(b.x + dirShiftX, groundY + roadCenterYOffset);
+    ctx.rotate(slopeAngle);
+
+    // Wide outer soft 2.5D penumbra covering the extruded hillside road width
+    ctx.fillStyle = `rgba(6, 10, 16, ${(fade * 0.46).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, sim.vehicleConfig.chassisWidth * 0.78 * widthScale, 14.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner directional chassis umbra shadow seated across the track surface
+    ctx.fillStyle = `rgba(6, 10, 16, ${(fade * 0.88).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(2, 1.5, sim.vehicleConfig.chassisWidth * 0.56 * widthScale, 8.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Crisp contact shadows directly under both far-side and near-side grounded wheels
+    for (const w of [b.rearWheel, b.frontWheel]) {
+      if (!w.grounded) continue;
+      const wgY = sim.terrain.getSurfaceHeight(w.worldX);
+      const wn = sim.terrain.getSurfaceNormal(w.worldX);
+      const wSlope = Math.atan2(wn.nx, -wn.ny);
+
+      // Far-side wheel contact shadow on the back tire rut of the 2.5D road
+      ctx.save();
+      ctx.translate(w.worldX - 8, wgY - 9);
+      ctx.rotate(wSlope);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w.radius * 0.78, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Near-side wheel contact shadow on the front track edge
+      ctx.save();
+      ctx.translate(w.worldX, wgY + 1);
+      ctx.rotate(wSlope);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w.radius * 0.88, 4.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawHeadlightCone(
+    ctx: CanvasRenderingContext2D,
+    b: VehicleBody,
+    cfg: VehicleConfig,
+    biome: BiomeConfig
+  ): void {
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.angle);
+
+    const startX = cfg.chassisWidth * 0.46;
+    const startY = -3;
+
+    // Soft local headlamp halo glow (always subtly visible for polished lighting)
+    const halo = ctx.createRadialGradient(startX, startY, 2, startX + 8, startY, 24);
+    halo.addColorStop(0, 'rgba(255, 248, 195, 0.65)');
+    halo.addColorStop(1, 'rgba(255, 248, 195, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(startX + 4, startY, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Full volumetric cone on Misty Forest & Golden Sunset
+    if (biome.headlightsOn) {
+      const beamLen = 310;
+      const grad = ctx.createLinearGradient(startX, startY, startX + beamLen, startY);
+      grad.addColorStop(
+        0,
+        biome.id === 'snow' ? 'rgba(224, 244, 255, 0.38)' : 'rgba(220, 246, 255, 0.34)'
+      );
+      grad.addColorStop(0.55, 'rgba(255, 242, 190, 0.11)');
+      grad.addColorStop(1, 'rgba(255, 245, 200, 0)');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(startX, startY - 4.5);
+      ctx.lineTo(startX + beamLen, startY - 64);
+      ctx.lineTo(startX + beamLen, startY + 78);
+      ctx.lineTo(startX, startY + 6.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Simulates a flowing 7-segment cloth scarf anchored to the driver's neck,
+   * whipping dynamically backward with vehicle speed and wind gusts.
+   */
+  private updateDriverScarf(
+    b: VehicleBody,
+    cfg: VehicleConfig,
+    dt: number,
+    time: number
+  ): void {
+    const cos = Math.cos(b.angle);
+    const sin = Math.sin(b.angle);
+    const neckLX = cfg.driverHeadLocalX - 6;
+    const neckLY = cfg.driverHeadLocalY + 9;
+    const anchorX = b.x + neckLX * cos - neckLY * sin;
+    const anchorY = b.y + neckLX * sin + neckLY * cos;
+
+    const segCount = 7;
+    const segLen = 6.6;
+
+    if (!this.scarfInitialized || this.scarfNodes.length !== segCount) {
+      this.scarfNodes = [];
+      for (let i = 0; i < segCount; i++) {
+        this.scarfNodes.push({ x: anchorX - i * segLen, y: anchorY + i * 1.2 });
+      }
+      this.scarfInitialized = true;
+      return;
+    }
+
+    // If vehicle teleported (e.g. restart), snap scarf cleanly
+    if (Math.hypot(this.scarfNodes[0].x - anchorX, this.scarfNodes[0].y - anchorY) > 120) {
+      for (let i = 0; i < segCount; i++) {
+        this.scarfNodes[i].x = anchorX - i * segLen;
+        this.scarfNodes[i].y = anchorY;
+      }
+      this.fxPuffs.length = 0;
+      return;
+    }
+
+    const clampedDt = Math.min(dt, 0.05);
+    this.scarfNodes[0].x = anchorX;
+    this.scarfNodes[0].y = anchorY;
+
+    // Wind & speed-reactive trail force
+    const speed = Math.hypot(b.vx, b.vy);
+    const trailWindX = -Math.max(60, b.vx * 0.6 + 70);
+    const trailWindY = -b.vy * 0.25 + 16;
+
+    for (let i = 1; i < segCount; i++) {
+      const node = this.scarfNodes[i];
+      const prev = this.scarfNodes[i - 1];
+      const flutter = Math.sin(time * (11.5 + speed * 0.028) - i * 1.1) * (30 + speed * 0.16);
+
+      node.x += trailWindX * clampedDt;
+      node.y += (trailWindY + flutter) * clampedDt;
+
+      // Distance constraint to previous node
+      const dx = node.x - prev.x;
+      const dy = node.y - prev.y;
+      const d = Math.hypot(dx, dy) || 0.001;
+      node.x = prev.x + (dx / d) * segLen;
+      node.y = prev.y + (dy / d) * segLen;
+    }
+  }
+
+  /**
+   * Purely visual renderer-side physics-reactive juice:
+   * - Glowing exhaust smoke puffs & sparks scaled with throttle/RPM/Nitro
+   * - Wheel-ground contact dirt, pebble, and dust spray (accelerating, braking, landing)
+   * - Expanding ground-aligned impact dust shockwave rings + landing camera shake
+   * - Spring-damped wheel mud-flap oscillation reacting to bumps & wind speed
+   */
+  private updateAndDrawVisualFx(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    biome: BiomeConfig,
+    dt: number,
+    time: number
+  ): void {
+    const clampedDt = Math.min(dt, 0.05);
+    const b = sim.body;
+    const cfg = sim.vehicleConfig;
+
+    if (clampedDt > 0) {
+      // Animate spring-damped mud-flaps reacting to suspension compression bumps & wind drag
+      const suspSpan = Math.max(1, cfg.restSuspension - cfg.minSuspension);
+      const rearComp = (cfg.restSuspension - b.rearWheel.extension) / suspSpan;
+      const frontComp = (cfg.restSuspension - b.frontWheel.extension) / suspSpan;
+      const windDragTarget = Math.max(-0.25, Math.min(0.68, b.vx * 0.0014));
+      const rearCompDelta = (rearComp - this.prevRearComp) / clampedDt;
+      const frontCompDelta = (frontComp - this.prevFrontComp) / clampedDt;
+      this.prevRearComp = rearComp;
+      this.prevFrontComp = frontComp;
+
+      const flapStiffness = 78;
+      const flapDamp = 9.5;
+      this.rearFlapVel +=
+        ((windDragTarget - this.rearFlapAngle) * flapStiffness -
+          this.rearFlapVel * flapDamp +
+          rearCompDelta * 0.55) *
+        clampedDt;
+      this.frontFlapVel +=
+        ((windDragTarget - this.frontFlapAngle) * flapStiffness -
+          this.frontFlapVel * flapDamp +
+          frontCompDelta * 0.55) *
+        clampedDt;
+      this.rearFlapAngle = Math.max(-0.4, Math.min(0.95, this.rearFlapAngle + this.rearFlapVel * clampedDt));
+      this.frontFlapAngle = Math.max(-0.4, Math.min(0.95, this.frontFlapAngle + this.frontFlapVel * clampedDt));
+
+      // Detect airborne duration & big jump landings
+      const anyGrounded = b.rearWheel.grounded || b.frontWheel.grounded;
+      if (!anyGrounded) {
+        this.airborneTimer += clampedDt;
+      }
+
+      const rearJustLanded = b.rearWheel.grounded && !this.prevRearGrounded;
+      const frontJustLanded = b.frontWheel.grounded && !this.prevFrontGrounded;
+
+      if ((rearJustLanded || frontJustLanded) && (this.airborneTimer > 0.32 || this.prevBodyVy > 165)) {
+        const impactStrength = Math.min(
+          1,
+          Math.max(this.airborneTimer * 0.72, (this.prevBodyVy - 130) / 360)
+        );
+        // Subtle tactile landing screen-shake!
+        this.landingShake = Math.max(this.landingShake, 0.28 + impactStrength * 0.58);
+
+        // Emit expanding ground-aligned impact dust rings + pebbles + dust burst at each landing wheel
+        for (const w of [b.rearWheel, b.frontWheel]) {
+          if (!w.grounded) continue;
+          const groundY = sim.terrain.getSurfaceHeight(w.worldX);
+          const norm = sim.terrain.getSurfaceNormal(w.worldX);
+          const slopeAngle = Math.atan2(norm.nx, -norm.ny);
+
+          if (this.impactRings.length < 10) {
+            this.impactRings.push({
+              x: w.worldX,
+              y: groundY + 1,
+              angle: slopeAngle,
+              life: 0,
+              maxLife: 0.42 + impactStrength * 0.22,
+              maxRx: 34 + impactStrength * 44,
+              color:
+                biome.id === 'desert'
+                  ? '#FDBA74'
+                  : biome.id === 'snow'
+                    ? '#E0F2FE'
+                    : '#E7DEC8',
+            });
+          }
+
+          // Burst of radial dirt clods, pebbles, and dust clouds from wheel contact point
+          const burstCount = Math.round(5 + impactStrength * 7);
+          for (let k = 0; k < burstCount && this.fxPuffs.length < 78; k++) {
+            const side = k % 2 === 0 ? -1 : 1;
+            const isDust = k % 3 === 0;
+            const isPebble = k % 3 === 1;
+            this.fxPuffs.push({
+              x: w.worldX + side * (4 + Math.random() * 8),
+              y: groundY - 1,
+              vx: side * (55 + Math.random() * 115 * (0.6 + impactStrength)) + b.vx * 0.15,
+              vy: -(60 + Math.random() * 145 * (0.6 + impactStrength)),
+              life: 0,
+              maxLife: isDust ? 0.48 + Math.random() * 0.28 : 0.36 + Math.random() * 0.24,
+              size: isDust ? 5 + impactStrength * 5 : isPebble ? 2.1 + Math.random() * 2.2 : 2.6 + Math.random() * 2.6,
+              endSize: isDust ? 16 + impactStrength * 12 : 1.1,
+              color: isDust
+                ? biome.id === 'desert'
+                  ? '#FDE68A'
+                  : biome.id === 'snow'
+                    ? '#F0F9FF'
+                    : '#D6CFC2'
+                : isPebble
+                  ? biome.rockColor
+                  : biome.dirtTop,
+              alpha: isDust ? 0.5 : 0.92,
+              kind: isDust ? 'dust' : isPebble ? 'pebble' : 'mud',
+            });
+          }
+        }
+        this.airborneTimer = 0;
+      } else if (anyGrounded) {
+        this.airborneTimer = 0;
+      }
+
+      if (!b.crashed && sim.fuel > 0) {
+        const throttle = Math.max(0, Math.min(1, b.throttleSmooth));
+        const rpm = Math.max(0.1, Math.min(1, b.rpm));
+        const cos = Math.cos(b.angle);
+        const sin = Math.sin(b.angle);
+
+        // 1. Glowing exhaust puffs & hot Nitro/throttle sparks scaled with throttle & RPM
+        this.exhaustCooldown -= clampedDt;
+        const spawnInterval = b.nitroActive ? 0.028 : Math.max(0.045, 0.2 - throttle * 0.14 - rpm * 0.04);
+        if (this.exhaustCooldown <= 0 && this.fxPuffs.length < 78) {
+          this.exhaustCooldown = spawnInterval;
+          const exLX = -cfg.chassisWidth * 0.5 - 9;
+          const exLY = 5.5;
+          const exX = b.x + exLX * cos - exLY * sin;
+          const exY = b.y + exLX * sin + exLY * cos;
+          const puffBoost = 0.72 + throttle * 0.95 + (b.nitroActive ? 0.45 : 0);
+
+          this.fxPuffs.push({
+            x: exX,
+            y: exY,
+            vx: b.vx * 0.22 - (44 + throttle * 88 + (b.nitroActive ? 110 : 0)) * cos + (Math.random() - 0.5) * 18,
+            vy: b.vy * 0.18 - (22 + throttle * 24) - Math.random() * 14,
+            life: 0,
+            maxLife: b.nitroActive ? 0.34 : 0.42 + throttle * 0.32,
+            size: 3.6 * puffBoost,
+            endSize: (10 + throttle * 10) * puffBoost,
+            color: b.nitroActive
+              ? Math.random() > 0.4
+                ? '#38BDF8'
+                : '#E0F2FE'
+              : throttle > 0.72
+              ? '#FED7AA'
+              : '#CBD5E1',
+            alpha: b.nitroActive ? 0.62 : 0.28 + throttle * 0.34,
+            kind: 'exhaust',
+          });
+
+          // Emit hot embers/sparks when throttling hard or Nitro boosting
+          if ((b.nitroActive || throttle > 0.62) && this.fxPuffs.length < 78) {
+            this.fxPuffs.push({
+              x: exX - cos * 4,
+              y: exY - sin * 4,
+              vx: b.vx * 0.15 - (120 + Math.random() * 130) * cos + (Math.random() - 0.5) * 42,
+              vy: b.vy * 0.15 - (120 + Math.random() * 130) * sin + (Math.random() - 0.5) * 42,
+              life: 0,
+              maxLife: 0.18 + Math.random() * 0.16,
+              size: b.nitroActive ? 2.8 : 2.1,
+              endSize: 0.4,
+              color: b.nitroActive ? '#7DD3FC' : '#FDBA74',
+              alpha: 0.95,
+              kind: 'spark',
+            });
+          }
+        }
+
+        // 2. Tire-ground contact dirt, pebble & dust spray on acceleration AND hard braking
+        this.mudCooldown -= clampedDt;
+        const speed = Math.abs(b.vx);
+        const accelX = (b.vx - this.prevBodyVx) / clampedDt;
+        const isHardBraking = b.vx > 70 && accelX < -130;
+        const isAccelerating = throttle > 0.35 && speed > 28;
+        if (this.mudCooldown <= 0 && (isAccelerating || isHardBraking || speed > 85) && this.fxPuffs.length < 78) {
+          this.mudCooldown = isHardBraking ? 0.032 : Math.max(0.035, 0.105 - speed * 0.00018);
+          const sprayDir = isHardBraking ? 1 : b.vx >= 0 ? -1 : 1;
+          for (const w of [b.rearWheel, b.frontWheel]) {
+            if (!w.grounded) continue;
+            if (sim.terrain.getBridgeAt(w.worldX)) continue;
+            const groundY = sim.terrain.getSurfaceHeight(w.worldX);
+            const contactX = w.worldX + sprayDir * (w.radius * 0.22);
+            const contactY = groundY - 1;
+
+            const roll = Math.random();
+            const isDust = roll < 0.34;
+            const isPebble = roll >= 0.34 && roll < 0.64;
+
+            this.fxPuffs.push({
+              x: contactX,
+              y: contactY,
+              vx: sprayDir * (48 + speed * 0.36 + Math.random() * 68),
+              vy: -(48 + speed * 0.2 + Math.random() * 78),
+              life: 0,
+              maxLife: isDust ? 0.42 + Math.random() * 0.22 : 0.34 + Math.random() * 0.24,
+              size: isDust ? 4.2 + Math.random() * 3.5 : isPebble ? 1.9 + Math.random() * 1.9 : 2.3 + Math.random() * 2.4,
+              endSize: isDust ? 12 + Math.random() * 6 : 1.0,
+              color: isDust
+                ? biome.id === 'desert'
+                  ? '#FDE68A'
+                  : biome.id === 'snow'
+                    ? '#F0F9FF'
+                    : '#D6CFC2'
+                : isPebble
+                  ? biome.rockColor
+                : Math.random() > 0.4
+                ? biome.dirtTop
+                : biome.dirtDeep,
+              alpha: isDust ? 0.42 : 0.92,
+              kind: isDust ? 'dust' : isPebble ? 'pebble' : 'mud',
+            });
+          }
+        }
+      }
+
+      this.prevRearGrounded = b.rearWheel.grounded;
+      this.prevFrontGrounded = b.frontWheel.grounded;
+      this.prevBodyVx = b.vx;
+      this.prevBodyVy = b.vy;
+    }
+
+    // Render expanding ground impact dust shockwave rings first (beneath tires/particles)
+    for (let i = this.impactRings.length - 1; i >= 0; i--) {
+      const ring = this.impactRings[i];
+      if (clampedDt > 0) {
+        ring.life += clampedDt;
+        if (ring.life >= ring.maxLife) {
+          this.impactRings.splice(i, 1);
+          continue;
+        }
+      }
+      const frac = ring.life / ring.maxLife;
+      const easeOut = 1 - (1 - frac) * (1 - frac);
+      const rx = 10 + ring.maxRx * easeOut;
+      const ry = Math.max(3, rx * 0.22);
+      const alpha = (1 - frac) * 0.62;
+
+      ctx.save();
+      ctx.translate(ring.x, ring.y);
+      ctx.rotate(ring.angle);
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = ring.color;
+      ctx.lineWidth = Math.max(1.2, 4.2 * (1 - frac));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Integrate & render visual puffs (exhaust, sparks, dust, pebbles, mud)
+    for (let i = this.fxPuffs.length - 1; i >= 0; i--) {
+      const p = this.fxPuffs[i];
+      if (clampedDt > 0) {
+        p.life += clampedDt;
+        if (p.life >= p.maxLife) {
+          this.fxPuffs.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * clampedDt;
+        p.y += p.vy * clampedDt;
+        if (p.kind === 'mud' || p.kind === 'pebble') {
+          p.vy += 450 * clampedDt;
+        } else if (p.kind === 'dust') {
+          p.vx *= 0.93;
+          p.vy *= 0.92;
+          p.vy -= 12 * clampedDt;
+        } else if (p.kind === 'spark') {
+          p.vx *= 0.94;
+          p.vy *= 0.94;
+        } else {
+          p.vx *= 0.95;
+          p.vy -= 16 * clampedDt;
+        }
+      }
+
+      const frac = p.life / p.maxLife;
+      const sz = p.size + (p.endSize - p.size) * frac;
+      const alpha = p.alpha * (1 - frac);
+      if (alpha <= 0.02 || sz <= 0.3) continue;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      if (p.kind === 'exhaust' || p.kind === 'dust') {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'spark') {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(Math.atan2(p.vy, p.vx));
+        ctx.fillRect(-sz * 2.2, -sz * 0.45, sz * 4.4, sz * 0.9);
+      } else if (p.kind === 'pebble') {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(frac * 5 + p.vx * 0.02);
+        ctx.fillRect(-sz * 0.8, -sz * 0.6, sz * 1.6, sz * 1.2);
+      }
+      ctx.restore();
+    }
+
+    // Subtle aerodynamic wind-trail ribbons around the car when moving fast or using Nitro
+    if (!b.crashed && (b.speedKmh > 52 || b.nitroActive)) {
+      const intensity = b.nitroActive
+        ? 0.72
+        : Math.min(0.55, (b.speedKmh - 52) / 95);
+      const cos = Math.cos(b.angle);
+      const sin = Math.sin(b.angle);
+      const trailLen = 36 + intensity * 68;
+      ctx.save();
+      ctx.strokeStyle = b.nitroActive ? '#7DD3FC' : '#FFFFFF';
+      ctx.lineCap = 'round';
+      const anchorOffsets = [
+        [-cfg.chassisWidth * 0.25, cfg.roofLocalY - 4],
+        [-cfg.chassisWidth * 0.42, -cfg.chassisHeight * 0.48],
+        [cfg.chassisWidth * 0.15, cfg.roofLocalY - 12],
+      ];
+      for (let i = 0; i < anchorOffsets.length; i++) {
+        const [lx, ly] = anchorOffsets[i];
+        const shimmer = 0.65 + 0.35 * Math.sin(time * 22 + i * 2.1);
+        const sx = b.x + lx * cos - ly * sin;
+        const sy = b.y + lx * sin + ly * cos;
+        const len = trailLen * (0.75 + (i % 2) * 0.35) * shimmer;
+        ctx.globalAlpha = intensity * (i === 0 ? 0.55 : 0.36);
+        ctx.lineWidth = b.nitroActive ? 2.4 : 1.7;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx - cos * len, sy - sin * len + Math.sin(time * 16 + i) * 2.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawScarfWorld(ctx: CanvasRenderingContext2D, cfg: VehicleConfig): void {
+    if (!this.scarfInitialized || this.scarfNodes.length < 2) return;
+    const scarfMain = cfg.id === 'monster' ? '#FACC15' : cfg.id === 'rally' ? '#F43F5E' : '#EF4444';
+    const scarfHighlight = cfg.id === 'monster' ? '#FEF08A' : '#FCA5A5';
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Tapered dark outline + cloth body along scarf segments
+    for (let i = 0; i < this.scarfNodes.length - 1; i++) {
+      const a = this.scarfNodes[i];
+      const b = this.scarfNodes[i + 1];
+      const taper = 1 - (i / this.scarfNodes.length) * 0.42;
+
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+      ctx.lineWidth = 7.6 * taper;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = scarfMain;
+      ctx.lineWidth = 5.2 * taper;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = scarfHighlight;
+      ctx.lineWidth = 1.6 * taper;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y - 1);
+      ctx.lineTo(b.x, b.y - 1);
+      ctx.stroke();
+    }
+
+    // Fluttering secondary tail tip for expressive Alto-style silhouette
+    const last = this.scarfNodes[this.scarfNodes.length - 1];
+    const prev = this.scarfNodes[this.scarfNodes.length - 2];
+    const tx = last.x - prev.x;
+    const ty = last.y - prev.y;
+    ctx.strokeStyle = scarfMain;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(prev.x, prev.y + 1.5);
+    ctx.lineTo(last.x + tx * 0.45, last.y + ty * 0.45 + 3.5);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  public drawVehicle(
+    ctx: CanvasRenderingContext2D,
+    b: VehicleBody,
+    cfg: VehicleConfig,
+    equippedGadget: string,
+    time: number,
+    drawLiveScarf = false
+  ): void {
+    const cos = Math.cos(b.angle);
+    const sin = Math.sin(b.angle);
+    // Consistent 2.5D far-side vehicle offset (rotated with chassis so flips & wheelies stay 3D-accurate!)
+    const farOffLocalX = -8.5;
+    const farOffLocalY = -9.5;
+    const farWorldDX = farOffLocalX * cos - farOffLocalY * sin;
+    const farWorldDY = farOffLocalX * sin + farOffLocalY * cos;
+
+    // Coin Magnet pulse aura
+    if (equippedGadget === 'magnet' && !b.crashed) {
+      const pulse = (time * 1.4) % 1;
+      ctx.save();
+      ctx.strokeStyle = `rgba(251, 191, 36, ${(1 - pulse) * 0.42})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y - 6, 48 + pulse * 82, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 0. 2.5D Far-Side (Background) Darkened Wheels + Transverse Axle Tubes
+    this.drawFarWheel(ctx, b.rearWheel, cfg.id, farWorldDX, farWorldDY);
+    this.drawFarWheel(ctx, b.frontWheel, cfg.id, farWorldDX, farWorldDY);
+
+    // Darkened steel axle cross-bars linking far-side wheels to near-side hubs
+    ctx.save();
+    ctx.strokeStyle = '#0B0F17';
+    ctx.lineWidth = cfg.id === 'monster' ? 7 : 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(b.rearWheel.worldX + farWorldDX, b.rearWheel.worldY + farWorldDY);
+    ctx.lineTo(b.rearWheel.worldX, b.rearWheel.worldY);
+    ctx.moveTo(b.frontWheel.worldX + farWorldDX, b.frontWheel.worldY + farWorldDY);
+    ctx.lineTo(b.frontWheel.worldX, b.frontWheel.worldY);
+    ctx.stroke();
+    ctx.restore();
+
+    // 1. Shining Metallic Coil-Over Suspension Struts & Wishbone Arms
+    const drawStrut = (w: WheelState) => {
+      const mountX = b.x + w.localMountX * cos - (w.localMountY - 8) * sin;
+      const mountY = b.y + w.localMountX * sin + (w.localMountY - 8) * cos;
+      const armRootX = b.x + w.localMountX * 0.24 * cos - (w.localMountY + 4) * sin;
+      const armRootY = b.y + w.localMountX * 0.24 * sin + (w.localMountY + 4) * cos;
+
+      // Reinforced lower trailing arm + steel highlight
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 6.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(armRootX, armRootY);
+      ctx.lineTo(w.worldX, w.worldY);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(armRootX, armRootY - 1);
+      ctx.lineTo(w.worldX, w.worldY - 1);
+      ctx.stroke();
+
+      const dx = w.worldX - mountX;
+      const dy = w.worldY - mountY;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const px = -uy;
+      const py = ux;
+
+      // Upper hydraulic shock tube (dark steel)
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 6.4;
+      ctx.beginPath();
+      ctx.moveTo(mountX, mountY);
+      ctx.lineTo(mountX + ux * len * 0.46, mountY + uy * len * 0.46);
+      ctx.stroke();
+
+      // External piggyback nitrogen reservoir cylinder alongside upper coilover shock
+      const resOffsetX = px * 7.2;
+      const resOffsetY = py * 7.2;
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 6.2;
+      ctx.beginPath();
+      ctx.moveTo(mountX + ux * 4 + resOffsetX, mountY + uy * 4 + resOffsetY);
+      ctx.lineTo(mountX + ux * len * 0.36 + resOffsetX, mountY + uy * len * 0.36 + resOffsetY);
+      ctx.stroke();
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 3.8;
+      ctx.beginPath();
+      ctx.moveTo(mountX + ux * 4.5 + resOffsetX, mountY + uy * 4.5 + resOffsetY);
+      ctx.lineTo(mountX + ux * len * 0.35 + resOffsetX, mountY + uy * len * 0.35 + resOffsetY);
+      ctx.stroke();
+      ctx.strokeStyle = '#F8FAFC';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(mountX + ux * 5 + resOffsetX + px * 0.9, mountY + uy * 5 + resOffsetY + py * 0.9);
+      ctx.lineTo(mountX + ux * len * 0.33 + resOffsetX + px * 0.9, mountY + uy * len * 0.33 + resOffsetY + py * 0.9);
+      ctx.stroke();
+
+      // Lower gleaming chrome damper piston shaft
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(mountX + ux * len * 0.4, mountY + uy * len * 0.4);
+      ctx.lineTo(w.worldX, w.worldY);
+      ctx.stroke();
+
+      // Bright specular chrome streak on piston
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(mountX + ux * len * 0.44 + px, mountY + uy * len * 0.44 + py);
+      ctx.lineTo(w.worldX + px, w.worldY + py);
+      ctx.stroke();
+
+      // Dynamic shining coil-over spring (outer shadow + vivid metallic coil + bright sheen)
+      const coils = 5;
+      const coilW = cfg.id === 'monster' ? 9 : 7.2;
+      const traceCoil = () => {
+        ctx.beginPath();
+        ctx.moveTo(mountX + ux * 5, mountY + uy * 5);
+        for (let i = 1; i <= coils * 2 - 1; i++) {
+          const frac = (i / (coils * 2)) * 0.76 + 0.12;
+          const side = i % 2 === 0 ? 1 : -1;
+          ctx.lineTo(
+            mountX + ux * len * frac + px * coilW * side,
+            mountY + uy * len * frac + py * coilW * side
+          );
+        }
+        ctx.lineTo(w.worldX - ux * 5, w.worldY - uy * 5);
+      };
+
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 4.6;
+      traceCoil();
+      ctx.stroke();
+
+      ctx.strokeStyle = cfg.accentColor;
+      ctx.lineWidth = 2.8;
+      traceCoil();
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.lineWidth = 0.9;
+      traceCoil();
+      ctx.stroke();
+
+      // Upper shock mount bolt collar
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(mountX, mountY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.arc(mountX, mountY, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    drawStrut(b.rearWheel);
+    drawStrut(b.frontWheel);
+
+    // 2. Trailing Driver Cloth Scarf (rendered in world space right behind driver)
+    if (drawLiveScarf) {
+      this.drawScarfWorld(ctx, cfg);
+    }
+
+    // 3. Chassis + Far-Side Roll-Cage + Driver + Animated Mud-Flaps + Glowing Exhaust Flames
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.angle);
+
+    if ((equippedGadget === 'glider' || cfg.id === 'peak_rocket') && b.gliderDeploy > 0.03) {
+      this.drawGliderWings(ctx, cfg, b.gliderDeploy);
+    }
+
+    // Dynamic glowing exhaust flames shooting from tailpipe (orange throttle / electric blue Nitro burst)
+    if (drawLiveScarf && !b.crashed && (b.nitroActive || b.throttleSmooth > 0.32)) {
+      this.drawExhaustFlame(ctx, cfg, b.throttleSmooth, b.rpm, b.nitroActive, time);
+    }
+
+    // Animated spring-bouncing rubber mud-flaps mounted behind wheel arches
+    this.drawMudFlaps(ctx, cfg, drawLiveScarf ? this.rearFlapAngle : 0.06, drawLiveScarf ? this.frontFlapAngle : 0.06);
+
+    // 2.5D Darkened Far-Side Rear Roll-Cage / Cabin Frame behind driver so driver sits inside 3D volume
+    this.drawFarRollCage(ctx, cfg);
+
+    this.drawDriver(ctx, cfg, b.headBobAngle, b.throttleSmooth, b.crashed);
+    this.drawChassisByType(ctx, cfg, equippedGadget === 'nitro', b.angle);
+
+    ctx.restore();
+
+    // 4. Near-Side Rugged Deep-Tread Tires with Slotted Disc Brakes & Metallic Alloy Rims
+    this.drawWheel(ctx, b.rearWheel, cfg.id);
+    this.drawWheel(ctx, b.frontWheel, cfg.id);
+  }
+
+  /**
+   * 2.5D Far-Side (Background) darkened tire offset behind the vehicle chassis for genuine 4-wheel volume.
+   */
+  private drawFarWheel(
+    ctx: CanvasRenderingContext2D,
+    w: WheelState,
+    vehicleId: VehicleId,
+    offsetX: number,
+    offsetY: number
+  ): void {
+    ctx.save();
+    ctx.translate(w.worldX + offsetX, w.worldY + offsetY);
+    ctx.scale(0.94, 0.94);
+
+    const r = w.radius;
+    const lugCount = vehicleId === 'monster' ? 14 : 11;
+    const rimR = r * 0.54;
+
+    ctx.rotate(w.spinAngle);
+
+    // Shadowed far-side tread lugs
+    ctx.fillStyle = '#070A0F';
+    for (let i = 0; i < lugCount; i++) {
+      const a = (i / lugCount) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.roundRect(r - 4.2, -3.6, 5.8, 7.2, 1.4);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Darkened rubber carcass
+    ctx.fillStyle = '#11161E';
+    ctx.strokeStyle = '#05070A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Recessed shadowed inner rim
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * 2.5D Darkened Far-Side Roll-Cage & Cabin Back-Frame rendered behind the driver for true cockpit depth.
+   */
+  private drawFarRollCage(ctx: CanvasRenderingContext2D, cfg: VehicleConfig): void {
+    const dx = -7.5;
+    const dy = -6.5;
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    if (cfg.id === 'buggy') {
+      // Far-side darkened tubular steel roll-cage + cross-roof tie bars linking far & near cages
+      ctx.strokeStyle = '#0B1018';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(-36 + dx, -11 + dy);
+      ctx.lineTo(-22 + dx, cfg.roofLocalY + dy);
+      ctx.lineTo(13 + dx, cfg.roofLocalY + dy);
+      ctx.lineTo(31 + dx, -8 + dy);
+      ctx.moveTo(-6 + dx, cfg.roofLocalY + dy);
+      ctx.lineTo(-14 + dx, -12 + dy);
+      // Transverse 3D roof cross-bars connecting far cage to front cage
+      ctx.moveTo(-22 + dx, cfg.roofLocalY + dy);
+      ctx.lineTo(-22, cfg.roofLocalY);
+      ctx.moveTo(13 + dx, cfg.roofLocalY + dy);
+      ctx.lineTo(13, cfg.roofLocalY);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#2A3444';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    } else if (cfg.id === 'rally') {
+      // Far-side darkened rear wing endplate & roof edge extruded into depth
+      const hw = cfg.chassisWidth * 0.5;
+      ctx.fillStyle = '#1E3A8A';
+      ctx.strokeStyle = '#0B111A';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 4 + dx, -18 + dy);
+      ctx.lineTo(-hw - 9 + dx, -33 + dy);
+      ctx.lineTo(-hw + 9 + dx, -31 + dy);
+      ctx.lineTo(-hw + 14 + dx, -18 + dy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Extruded 3D roof & rear deck thickness behind driver
+      ctx.fillStyle = '#2563EB';
+      ctx.beginPath();
+      ctx.moveTo(-26, -16);
+      ctx.lineTo(-26 + dx, -16 + dy);
+      ctx.lineTo(-12 + dx, cfg.roofLocalY + dy);
+      ctx.lineTo(14 + dx, cfg.roofLocalY + dy);
+      ctx.lineTo(31 + dx, -13 + dy);
+      ctx.lineTo(31, -13);
+      ctx.lineTo(14, cfg.roofLocalY);
+      ctx.lineTo(-12, cfg.roofLocalY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Monster truck far-side bed roll-bar + 3D cab roof overhang
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 5.4;
+      ctx.beginPath();
+      ctx.moveTo(-36 + dx, -15 + dy);
+      ctx.lineTo(-18 + dx, cfg.roofLocalY + 2 + dy);
+      ctx.moveTo(-18 + dx, cfg.roofLocalY + 2 + dy);
+      ctx.lineTo(-18, cfg.roofLocalY + 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawExhaustFlame(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    throttle: number,
+    rpm: number,
+    nitroActive: boolean,
+    time: number
+  ): void {
+    const hw = cfg.chassisWidth * 0.5;
+    const tipX = -hw - 8;
+    const tipY = 5.7;
+    const flicker = 0.82 + 0.28 * Math.sin(time * 58) + 0.14 * Math.cos(time * 91);
+    const power = nitroActive ? 1.45 : Math.max(0, (throttle - 0.3) * 1.1 + rpm * 0.35);
+    const len = (nitroActive ? 36 : 16) * power * flicker;
+    const halfH = (nitroActive ? 8.5 : 4.6) * Math.min(1.25, 0.75 + power * 0.4);
+    if (len < 3) return;
+
+    ctx.save();
+    ctx.translate(tipX, tipY);
+
+    // Soft glowing tailpipe aura halo
+    const glowR = nitroActive ? 28 : 16;
+    const aura = ctx.createRadialGradient(-4, 0, 2, -6, 0, glowR);
+    if (nitroActive) {
+      aura.addColorStop(0, 'rgba(56, 189, 248, 0.78)');
+      aura.addColorStop(0.55, 'rgba(14, 165, 233, 0.28)');
+      aura.addColorStop(1, 'rgba(14, 165, 233, 0)');
+    } else {
+      aura.addColorStop(0, 'rgba(251, 146, 60, 0.65)');
+      aura.addColorStop(0.55, 'rgba(234, 88, 12, 0.22)');
+      aura.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    }
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(-6, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer flame cone (electric blue for Nitro, fiery orange-red for gas throttle)
+    ctx.fillStyle = nitroActive ? '#0EA5E9' : '#EA580C';
+    ctx.beginPath();
+    ctx.moveTo(1, -halfH * 0.65);
+    ctx.quadraticCurveTo(-len * 0.55, -halfH * 1.15, -len, 0);
+    ctx.quadraticCurveTo(-len * 0.55, halfH * 1.15, 1, halfH * 0.65);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid flame plasma tongue
+    ctx.fillStyle = nitroActive ? '#7DD3FC' : '#FACC15';
+    ctx.beginPath();
+    ctx.moveTo(1, -halfH * 0.42);
+    ctx.quadraticCurveTo(-len * 0.38, -halfH * 0.72, -len * 0.7, 0);
+    ctx.quadraticCurveTo(-len * 0.38, halfH * 0.72, 1, halfH * 0.42);
+    ctx.closePath();
+    ctx.fill();
+
+    // Hot white inner jet core
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(1, -halfH * 0.22);
+    ctx.lineTo(-len * 0.38, 0);
+    ctx.lineTo(1, halfH * 0.22);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawMudFlaps(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    rearSwing: number,
+    frontSwing: number
+  ): void {
+    const drawFlap = (anchorX: number, anchorY: number, swing: number) => {
+      ctx.save();
+      ctx.translate(anchorX, anchorY);
+      ctx.rotate(swing);
+      ctx.fillStyle = '#181E27';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(-3.5, 0, 5.5, 13, 1.8);
+      ctx.fill();
+      ctx.stroke();
+      // Subtle rally reflector stripe at bottom of mud-flap
+      ctx.fillStyle = cfg.accentColor;
+      ctx.fillRect(-2.4, 9.5, 3.2, 2);
+      ctx.restore();
+    };
+
+    const hw = cfg.chassisWidth * 0.5;
+    drawFlap(-hw + 3, 9, rearSwing);
+    drawFlap(hw * 0.22, 10, frontSwing);
+  }
+
+  private drawGliderWings(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    deploy: number
+  ): void {
+    const wingY = cfg.roofLocalY - 12 * deploy;
+    const span = 34 + 36 * deploy;
+    ctx.save();
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-12, cfg.roofLocalY + 6);
+    ctx.lineTo(-8, wingY);
+    ctx.moveTo(10, cfg.roofLocalY + 6);
+    ctx.lineTo(12, wingY);
+    ctx.stroke();
+
+    const wingGrad = ctx.createLinearGradient(-span, wingY - 10, span, wingY + 10);
+    wingGrad.addColorStop(0, '#059669');
+    wingGrad.addColorStop(0.5, '#34D399');
+    wingGrad.addColorStop(1, '#10B981');
+    ctx.fillStyle = wingGrad;
+    ctx.strokeStyle = '#064E3B';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-span, wingY + 4);
+    ctx.quadraticCurveTo(0, wingY - 12 * deploy, span * 0.8, wingY + 1);
+    ctx.lineTo(span * 0.66, wingY + 8);
+    ctx.quadraticCurveTo(0, wingY - 1, -span * 0.9, wingY + 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawDriver(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    headBob: number,
+    throttleSmooth: number,
+    crashed: boolean
+  ): void {
+    const hx = cfg.driverHeadLocalX;
+    const hy = cfg.driverHeadLocalY;
+    const lean = crashed ? 0.28 : -throttleSmooth * 0.08 + headBob * 0.16;
+    const scarfColor =
+      cfg.id === 'monster' ? '#FACC15' : cfg.id === 'rally' ? '#F43F5E' : '#EF4444';
+
+    // 1. Contoured Carbon-Fiber Racing Bucket Seat behind driver
+    ctx.save();
+    const seatGrad = ctx.createLinearGradient(hx - 17, hy - 8, hx - 3, hy + 28);
+    seatGrad.addColorStop(0, '#334155');
+    seatGrad.addColorStop(0.5, '#1E293B');
+    seatGrad.addColorStop(1, '#090E16');
+    ctx.fillStyle = seatGrad;
+    ctx.strokeStyle = '#070B12';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(hx - 14.5, hy - 9);
+    ctx.quadraticCurveTo(hx - 8, hy - 10, hx - 7.5, hy - 3);
+    ctx.lineTo(hx - 6.5, hy + 25);
+    ctx.lineTo(hx - 14.5, hy + 25);
+    ctx.quadraticCurveTo(hx - 17.5, hy + 8, hx - 14.5, hy - 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Seat bolster highlight + harness slot grommet
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.25)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(hx - 13.5, hy - 7);
+    ctx.quadraticCurveTo(hx - 15.2, hy + 7, hx - 13.2, hy + 22);
+    ctx.stroke();
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.roundRect(hx - 12.2, hy + 3.5, 4, 2.2, 1);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Visible Angled Cockpit Steering Column & Racing Steering Wheel
+    const wheelX = hx + 20.5;
+    const wheelY = hy + 13.5;
+    ctx.save();
+    // Steering column shaft
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 3.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(wheelX + 8.5, wheelY + 5.5);
+    ctx.lineTo(wheelX - 1.5, wheelY - 0.5);
+    ctx.stroke();
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(wheelX + 7.5, wheelY + 4.4);
+    ctx.lineTo(wheelX - 0.5, wheelY - 0.4);
+    ctx.stroke();
+
+    // Tilted sport steering wheel rim (side-3/4 oval view)
+    ctx.translate(wheelX, wheelY);
+    ctx.rotate(-0.52);
+    ctx.strokeStyle = '#090D14';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 3.2, 8.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 3.2, 8.6, 0, -Math.PI * 0.7, Math.PI * 0.35);
+    ctx.stroke();
+    // Top amber center-marker strip on racing steering wheel
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-0.5, -8.5);
+    ctx.lineTo(1.2, -8.3);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Sculpted Driver Torso, 4-Point Harness & Articulated Arm/Glove
+    ctx.save();
+    ctx.translate(hx, hy + 22);
+    ctx.rotate(lean);
+    ctx.translate(-hx, -(hy + 22));
+
+    // Tailored fireproof racing suit jacket
+    const suitGrad = ctx.createLinearGradient(hx - 10, hy + 7, hx + 10, hy + 26);
+    suitGrad.addColorStop(0, '#475569');
+    suitGrad.addColorStop(0.45, '#1E293B');
+    suitGrad.addColorStop(1, '#0B111B');
+    ctx.fillStyle = suitGrad;
+    ctx.strokeStyle = '#070B12';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(hx - 9.5, hy + 9.5);
+    ctx.quadraticCurveTo(hx - 7.5, hy + 6.2, hx + 1.5, hy + 6.5);
+    ctx.quadraticCurveTo(hx + 9, hy + 7, hx + 9.5, hy + 13);
+    ctx.lineTo(hx + 8, hy + 27);
+    ctx.lineTo(hx - 10, hy + 27);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle chest accent stripe matching vehicle livery
+    ctx.fillStyle = cfg.primaryColor;
+    ctx.beginPath();
+    ctx.moveTo(hx - 1, hy + 9.5);
+    ctx.lineTo(hx + 7.5, hy + 11);
+    ctx.lineTo(hx + 6.8, hy + 15);
+    ctx.lineTo(hx - 1.5, hy + 13.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // 4-point safety racing harness strap + brushed metallic chest latch
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hx - 6.5, hy + 8.5);
+    ctx.lineTo(hx + 2.5, hy + 23.5);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(hx - 6.2, hy + 8.5);
+    ctx.lineTo(hx + 2.2, hy + 22.8);
+    ctx.stroke();
+    // Chrome harness buckle
+    ctx.fillStyle = '#CBD5E1';
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(hx - 0.5, hy + 18.5, 4.4, 3.2, 0.8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Padded neck-brace & wind scarf collar wrap
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.roundRect(hx - 8.5, hy + 5.5, 16, 4.2, 2);
+    ctx.fill();
+    ctx.fillStyle = scarfColor;
+    ctx.beginPath();
+    ctx.roundRect(hx - 9.2, hy + 7.2, 15.5, 4.2, 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(hx - 7.5, hy + 7.8, 11, 1.1);
+
+    // Far-side supporting arm subtly visible reaching forward
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hx + 5, hy + 12);
+    ctx.lineTo(hx + 13.5, hy + 14.5);
+    ctx.lineTo(wheelX - 0.5, wheelY - 3.2);
+    ctx.stroke();
+
+    // Articulated near-side arm (padded shoulder -> upper arm -> bent elbow -> forearm -> padded glove)
+    const shoulderX = hx - 0.5;
+    const shoulderY = hy + 12.2;
+    const elbowX = hx + 9.2;
+    const elbowY = hy + 18.2;
+    const handX = wheelX - 1.2;
+    const handY = wheelY + 1.2;
+
+    // Arm outline
+    ctx.strokeStyle = '#070B12';
+    ctx.lineWidth = 6.8;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(elbowX, elbowY);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+
+    // Arm racing sleeve fill
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(elbowX, elbowY);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+
+    // Sleeve specular top rim
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX + 0.5, shoulderY - 1.3);
+    ctx.lineTo(elbowX, elbowY - 1.4);
+    ctx.lineTo(handX - 1, handY - 1.2);
+    ctx.stroke();
+
+    // Padded shoulder armor cap
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#090D14';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(shoulderX, shoulderY - 0.5, 4.4, 3.6, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Detailed padded racing glove gripping the steering wheel rim
+    ctx.fillStyle = '#1E293B';
+    ctx.strokeStyle = '#070B12';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(handX + 0.8, handY, 3.9, 3.1, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Glove knuckle guard accent
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.roundRect(handX - 0.4, handY - 2.3, 3.2, 1.7, 0.8);
+    ctx.fill();
+
+    // 4. High-Precision Full-Face Off-Road / Rally Helmet
+    ctx.save();
+    ctx.translate(hx + 0.5, hy - 0.8);
+    ctx.rotate(crashed ? 0.55 : headBob);
+    ctx.scale(1.08, 1.08);
+
+    // Extended aerodynamic sun-peak visor brim jutting forward
+    const peakGrad = ctx.createLinearGradient(-2, -13, 18, -8);
+    peakGrad.addColorStop(0, cfg.primaryColor);
+    peakGrad.addColorStop(0.6, '#EA580C');
+    peakGrad.addColorStop(1, '#1E293B');
+    ctx.fillStyle = peakGrad;
+    ctx.strokeStyle = '#090D14';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-2, -10.8);
+    ctx.quadraticCurveTo(8, -14.2, 17.5, -9.2);
+    ctx.lineTo(15.2, -6.8);
+    ctx.quadraticCurveTo(7.5, -9.2, 0, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sculpted aerodynamic full-face helmet shell (teardrop crown + extended chin guard)
+    const helmGrad = ctx.createRadialGradient(-4, -5.5, 1.5, 1, 0, 14.5);
+    helmGrad.addColorStop(0, '#FFFFFF');
+    helmGrad.addColorStop(0.42, '#F1F5F9');
+    helmGrad.addColorStop(0.78, '#CBD5E1');
+    helmGrad.addColorStop(1, '#64748B');
+    ctx.fillStyle = helmGrad;
+    ctx.strokeStyle = '#090D14';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-11.2, 2.5);
+    ctx.bezierCurveTo(-13.2, -6.5, -6.8, -12.6, 2.2, -11.8);
+    ctx.bezierCurveTo(9.2, -11.2, 12.6, -6.6, 12.6, -1.5);
+    ctx.lineTo(15.2, 4.4); // aerodynamic chin-guard nose
+    ctx.quadraticCurveTo(14.5, 8.8, 9.2, 9.6);
+    ctx.lineTo(-4.8, 9.6);
+    ctx.quadraticCurveTo(-10.6, 8.6, -11.2, 2.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Vehicle-matched bold racing livery graphic swoop across helmet crown & rear
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = cfg.primaryColor;
+    ctx.beginPath();
+    ctx.moveTo(-14, -4);
+    ctx.quadraticCurveTo(-3, -12.5, 9, -8.5);
+    ctx.lineTo(4, -3.2);
+    ctx.quadraticCurveTo(-5, -5.5, -13, 2.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Secondary accent speed-chevron on rear cheek
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(-12, 2.5);
+    ctx.lineTo(-1, -1.5);
+    ctx.lineTo(-2.8, 2.4);
+    ctx.lineTo(-11.5, 6.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glossy sunlit crown specular highlight
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(-2.5, -7.6, 5.2, 2.1, -0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Recessed goggle / tinted shield port
+    const visorGrad = ctx.createLinearGradient(1, -6.5, 12.8, 2.5);
+    visorGrad.addColorStop(0, '#0F172A');
+    visorGrad.addColorStop(0.45, '#1E3A5F');
+    visorGrad.addColorStop(0.75, '#0C1626');
+    visorGrad.addColorStop(1, '#020617');
+    ctx.fillStyle = visorGrad;
+    ctx.strokeStyle = '#090D14';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(1.2, -5.8);
+    ctx.quadraticCurveTo(8, -7, 12.4, -4.6);
+    ctx.lineTo(13.2, 1.2);
+    ctx.quadraticCurveTo(7.2, 2.8, 1.4, 1.5);
+    ctx.quadraticCurveTo(-0.2, -2, 1.2, -5.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle expressive brow & focused eye glint behind tinted visor
+    ctx.fillStyle = 'rgba(254, 215, 170, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(7.5, -2, 3.6, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.42)';
+    ctx.beginPath();
+    ctx.arc(8.6, -2.1, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp dual angled sky/sunset reflections across curved goggles
+    ctx.fillStyle = 'rgba(255, 250, 230, 0.8)';
+    ctx.beginPath();
+    ctx.moveTo(2.4, -4.8);
+    ctx.lineTo(7.8, -5.3);
+    ctx.lineTo(5.8, -1.6);
+    ctx.lineTo(1.8, -1.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.45)';
+    ctx.beginPath();
+    ctx.moveTo(9.2, -4.8);
+    ctx.lineTo(11.4, -4.4);
+    ctx.lineTo(10.6, 0.2);
+    ctx.lineTo(8.5, 0.3);
+    ctx.closePath();
+    ctx.fill();
+
+    // Chin-guard recessed dark intake mesh vent grille
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(8.5, 4);
+    ctx.lineTo(13.8, 4.3);
+    ctx.lineTo(12.6, 7.6);
+    ctx.lineTo(8, 7.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(10.2, 4.1);
+    ctx.lineTo(9.6, 7.3);
+    ctx.moveTo(12, 4.2);
+    ctx.lineTo(11.3, 7.4);
+    ctx.stroke();
+
+    // Metallic visor hinge pivot bolt + goggle strap anchor
+    ctx.fillStyle = '#94A3B8';
+    ctx.strokeStyle = '#090D14';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(-1.8, -1.8, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(-1.8, -1.8, 0.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  private drawChassisByType(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    hasNitro: boolean,
+    pitchAngle = 0
+  ): void {
+    const hw = cfg.chassisWidth * 0.5;
+    const hh = cfg.chassisHeight * 0.5;
+    // Pitch-reactive specular highlight shift & directional rim illumination
+    const pitchShift = Math.sin(pitchAngle) * 14;
+    const rimIntensity = Math.max(0.24, Math.min(0.62, 0.42 + Math.cos(pitchAngle - 0.18) * 0.18));
+    const bevelDX = -6.5;
+    const bevelDY = -5.5;
+
+    // Detailed metallic exhaust pipe + dark muffler rim
+    const exGrad = ctx.createLinearGradient(0, 0, 0, 10);
+    exGrad.addColorStop(0, '#94A3B8');
+    exGrad.addColorStop(0.5, '#475569');
+    exGrad.addColorStop(1, '#1E293B');
+    ctx.fillStyle = exGrad;
+    ctx.strokeStyle = '#0B0F14';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-hw - 8, 2, 16, 7.5, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#090D14';
+    ctx.fillRect(-hw - 8, 3.5, 3, 4.5);
+
+    // Optional pressurized metallic Nitro canister on rear deck
+    if (hasNitro) {
+      const nosGrad = ctx.createLinearGradient(0, -hh - 10, 0, -hh);
+      nosGrad.addColorStop(0, '#38BDF8');
+      nosGrad.addColorStop(0.5, '#0284C7');
+      nosGrad.addColorStop(1, '#075985');
+      ctx.fillStyle = nosGrad;
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-hw + 4, -hh - 9.5, 21, 9.5, 4.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillRect(-hw + 7, -hh - 7.5, 13, 2.2);
+    }
+
+    if (cfg.id === 'buggy') {
+      // 2.5D Extruded Upper Hood / Engine-Deck Perspective Plane (visible 3D thickness!)
+      ctx.fillStyle = '#FDBA74';
+      ctx.strokeStyle = '#11151B';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 6, -13);
+      ctx.lineTo(-hw + 6 + bevelDX, -13 + bevelDY);
+      ctx.lineTo(-10 + bevelDX, -15 + bevelDY);
+      ctx.lineTo(14 + bevelDX, -10.5 + bevelDY);
+      ctx.lineTo(hw - 4 + bevelDX, -4.5 + bevelDY);
+      ctx.lineTo(hw - 4, -4.5);
+      ctx.lineTo(14, -10.5);
+      ctx.lineTo(-10, -15);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Heavy lower aluminum skid plate + darkened undercarriage bevel
+      ctx.fillStyle = '#1E2630';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-hw + 2, 3, cfg.chassisWidth - 4, 12, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glossy metallic desert-orange body gradient (angled slightly with vehicle pitch)
+      const bodyGrad = ctx.createLinearGradient(pitchShift * 0.5, -16, -pitchShift * 0.5, 14);
+      bodyGrad.addColorStop(0, '#FB923C');
+      bodyGrad.addColorStop(0.35, cfg.primaryColor);
+      bodyGrad.addColorStop(0.82, '#C2410C');
+      bodyGrad.addColorStop(1, '#7C2D12');
+
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = '#11151B';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 6);
+      ctx.lineTo(-hw + 6, -13);
+      ctx.lineTo(-10, -15);
+      ctx.lineTo(14, -10.5);
+      ctx.lineTo(hw - 4, -4.5);
+      ctx.lineTo(hw, 8);
+      ctx.lineTo(hw - 12, 13.5);
+      ctx.lineTo(-hw + 10, 13.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Pitch-reactive glossy metallic top sheen highlight + gliding specular glints
+      ctx.fillStyle = `rgba(255, 255, 255, ${rimIntensity.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 9, -10);
+      ctx.lineTo(-10, -12.5);
+      ctx.lineTo(hw - 9, -3.5);
+      ctx.lineTo(hw - 12, -0.5);
+      ctx.lineTo(-hw + 8, -5.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sliding pitch-reactive hot specular reflection band
+      ctx.save();
+      ctx.fillStyle = `rgba(255, 252, 235, ${(rimIntensity * 0.62).toFixed(2)})`;
+      const glX = Math.max(-hw + 16, Math.min(hw - 18, pitchShift));
+      ctx.beginPath();
+      ctx.moveTo(glX - 10, -10.5);
+      ctx.lineTo(glX + 6, -9);
+      ctx.lineTo(glX - 2, 4.5);
+      ctx.lineTo(glX - 16, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Crisp upper metallic bevel rim-light catching sunlight
+      ctx.strokeStyle = `rgba(255, 245, 225, ${(rimIntensity * 0.9).toFixed(2)})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 7, -11.5);
+      ctx.lineTo(-10, -13.6);
+      ctx.lineTo(14, -9.2);
+      ctx.lineTo(hw - 5, -3.5);
+      ctx.stroke();
+
+      // Racing amber accent stripe
+      ctx.fillStyle = cfg.accentColor;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 11, -1.5);
+      ctx.lineTo(hw - 9, 1.5);
+      ctx.lineTo(hw - 13, 6.2);
+      ctx.lineTo(-hw + 9, 4.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bevelled lower shadow crease along rocker panel
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.34)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 10, 10.2);
+      ctx.lineTo(hw - 12, 10.2);
+      ctx.stroke();
+
+      // Flared matte-charcoal fender arches over wheel wells + lower mud specks
+      ctx.strokeStyle = '#141B24';
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(-hw + 18, 12.5, 16, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(hw - 19, 12.5, 16, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(92, 61, 34, 0.42)';
+      for (const [mx, my, mr] of [
+        [-hw + 14, 9.5, 1.9],
+        [-hw + 22, 11.2, 1.3],
+        [-hw + 32, 10.6, 1.5],
+        [hw - 26, 10.8, 1.6],
+        [hw - 16, 9.8, 1.4],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(mx, my, mr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Clean tubular steel roll-cage (open driver window — rear truss stays behind the seat!)
+      const traceCage = () => {
+        ctx.beginPath();
+        ctx.moveTo(-37, -11);
+        ctx.lineTo(-24, cfg.roofLocalY);
+        ctx.lineTo(14, cfg.roofLocalY);
+        ctx.lineTo(31, -8);
+        // Rear B-pillar & structural truss behind the racing bucket seat
+        ctx.moveTo(-24, cfg.roofLocalY);
+        ctx.lineTo(-22, -13);
+        ctx.moveTo(-24, cfg.roofLocalY + 5);
+        ctx.lineTo(-34, -11);
+      };
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 6.2;
+      traceCage();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 3.2;
+      traceCage();
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.lineWidth = 1;
+      traceCage();
+      ctx.stroke();
+
+      // Roll-cage corner weld bolts
+      ctx.fillStyle = '#E2E8F0';
+      for (const [bx, by] of [
+        [-24, cfg.roofLocalY],
+        [14, cfg.roofLocalY],
+        [-37, -11],
+        [31, -8],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Rugged tubular steel front bullbar / brush guard & skid bumper (cover-art signature!)
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const traceBullbar = () => {
+        ctx.beginPath();
+        ctx.moveTo(hw - 6, 12.5);
+        ctx.lineTo(hw + 7.5, 10.5);
+        ctx.lineTo(hw + 9.5, -2.5);
+        ctx.lineTo(hw - 1.5, -5.8);
+        ctx.moveTo(hw + 1.5, 4.5);
+        ctx.lineTo(hw + 8.6, 3.8);
+      };
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 5.4;
+      traceBullbar();
+      ctx.stroke();
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 2.8;
+      traceBullbar();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.48)';
+      ctx.lineWidth = 0.9;
+      traceBullbar();
+      ctx.stroke();
+      ctx.restore();
+
+      // Dual-optic rally headlamp with warm radial glow + 4-point star lens flare
+      const lampX = hw - 2.2;
+      const lampY = -0.8;
+      const haloGrad = ctx.createRadialGradient(lampX + 2, lampY, 1, lampX + 2, lampY, 18);
+      haloGrad.addColorStop(0, 'rgba(254, 249, 195, 0.78)');
+      haloGrad.addColorStop(0.45, 'rgba(253, 224, 71, 0.28)');
+      haloGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(lampX + 2, lampY, 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFBEB';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(lampX, lampY, 4.2, 5.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Crisp 4-point star flare glint
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(lampX + 1.5, lampY - 9);
+      ctx.lineTo(lampX + 2.6, lampY - 1.4);
+      ctx.lineTo(lampX + 10.5, lampY);
+      ctx.lineTo(lampX + 2.6, lampY + 1.4);
+      ctx.lineTo(lampX + 1.5, lampY + 9);
+      ctx.lineTo(lampX + 0.4, lampY + 1.4);
+      ctx.lineTo(lampX - 5.5, lampY);
+      ctx.lineTo(lampX + 0.4, lampY - 1.4);
+      ctx.closePath();
+      ctx.fill();
+    } else if (cfg.id === 'rally') {
+      // Aggressive rear rally wing + 3D upper spoiler blade
+      ctx.fillStyle = cfg.accentColor;
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 4, -18);
+      ctx.lineTo(-hw - 9, -33);
+      ctx.lineTo(-hw + 9, -31);
+      ctx.lineTo(-hw + 14, -18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 2.5D Extruded hood top bevel plane
+      ctx.fillStyle = '#93C5FD';
+      ctx.strokeStyle = '#0B111A';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(31, -13);
+      ctx.lineTo(31 + bevelDX, -13 + bevelDY);
+      ctx.lineTo(hw - 2 + bevelDX, -6 + bevelDY);
+      ctx.lineTo(hw - 2, -6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glossy metallic cobalt coupe gradient
+      const bodyGrad = ctx.createLinearGradient(pitchShift * 0.4, cfg.roofLocalY, -pitchShift * 0.4, 12);
+      bodyGrad.addColorStop(0, '#60A5FA');
+      bodyGrad.addColorStop(0.45, cfg.primaryColor);
+      bodyGrad.addColorStop(1, '#1E3A8A');
+
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = '#0B111A';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 8);
+      ctx.lineTo(-hw + 4, -13);
+      ctx.lineTo(-26, -16);
+      ctx.lineTo(-12, cfg.roofLocalY);
+      ctx.lineTo(14, cfg.roofLocalY);
+      ctx.lineTo(31, -13);
+      ctx.lineTo(hw - 2, -6);
+      ctx.lineTo(hw, 9);
+      ctx.lineTo(-hw + 6, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // White motorsport livery stripe
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(-hw + 8, -3, cfg.chassisWidth - 16, 7);
+
+      // Pitch-reactive glossy hood/roof specular sheen
+      ctx.fillStyle = `rgba(255,255,255,${(rimIntensity * 0.78).toFixed(2)})`;
+      ctx.fillRect(-10 + pitchShift * 0.18, cfg.roofLocalY + 1.5, 22, 3);
+      ctx.fillRect(32 + pitchShift * 0.2, -10.5, 22, 3);
+
+      // Tinted cabin glass + pitch-shifting diagonal reflection
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.beginPath();
+      ctx.moveTo(-20, -14);
+      ctx.lineTo(-10, cfg.roofLocalY + 4);
+      ctx.lineTo(12, cfg.roofLocalY + 4);
+      ctx.lineTo(24, -13);
+      ctx.closePath();
+      ctx.fill();
+      const glassShift = Math.max(-5, Math.min(5, pitchShift * 0.3));
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.beginPath();
+      ctx.moveTo(4 + glassShift, cfg.roofLocalY + 5);
+      ctx.lineTo(11 + glassShift, cfg.roofLocalY + 5);
+      ctx.lineTo(20 + glassShift * 0.5, -13);
+      ctx.lineTo(13 + glassShift * 0.5, -13);
+      ctx.closePath();
+      ctx.fill();
+
+      // Racing number roundel
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 1, 8.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '800 11px "Barlow Condensed", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('07', 0, 1.5);
+
+      // Headlight
+      ctx.fillStyle = '#FEF9C3';
+      ctx.fillRect(hw - 5.5, -4, 5.5, 7);
+    } else if (cfg.id === 'monster') {
+      // 2.5D Extruded Monster Truck Roof, Bed Rim & Hood Top Perspective Planes
+      ctx.fillStyle = '#FCA5A5';
+      ctx.strokeStyle = '#120808';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-14, cfg.roofLocalY);
+      ctx.lineTo(-14 + bevelDX, cfg.roofLocalY + bevelDY);
+      ctx.lineTo(16 + bevelDX, cfg.roofLocalY + bevelDY);
+      ctx.lineTo(26 + bevelDX, -15 + bevelDY);
+      ctx.lineTo(hw - 3 + bevelDX, -13 + bevelDY);
+      ctx.lineTo(hw - 3, -13);
+      ctx.lineTo(26, -15);
+      ctx.lineTo(16, cfg.roofLocalY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Rear truck bed interior depth lip
+      ctx.fillStyle = '#450A0A';
+      ctx.beginPath();
+      ctx.moveTo(-hw + 2, -16);
+      ctx.lineTo(-hw + 2 + bevelDX, -16 + bevelDY);
+      ctx.lineTo(-18 + bevelDX, -16 + bevelDY);
+      ctx.lineTo(-18, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Monster Truck lifted steel subframe
+      ctx.fillStyle = '#181E26';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-hw + 6, 6, cfg.chassisWidth - 12, 13, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Metallic crimson pickup body gradient
+      const bodyGrad = ctx.createLinearGradient(pitchShift * 0.4, cfg.roofLocalY, -pitchShift * 0.4, 10);
+      bodyGrad.addColorStop(0, '#F87171');
+      bodyGrad.addColorStop(0.4, cfg.primaryColor);
+      bodyGrad.addColorStop(1, '#7F1D1D');
+
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = '#120808';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 8);
+      ctx.lineTo(-hw + 2, -16);
+      ctx.lineTo(-18, -16);
+      ctx.lineTo(-14, cfg.roofLocalY);
+      ctx.lineTo(16, cfg.roofLocalY);
+      ctx.lineTo(26, -15);
+      ctx.lineTo(hw - 3, -13);
+      ctx.lineTo(hw, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Pitch-reactive specular metallic sheen strips
+      ctx.fillStyle = `rgba(255,255,255,${(rimIntensity * 0.72).toFixed(2)})`;
+      ctx.fillRect(-hw + 5 + pitchShift * 0.15, -14, 42, 3.2);
+      ctx.fillRect(28 + pitchShift * 0.15, -12, 28, 3.2);
+
+      // Gold lightning racing stripe
+      ctx.fillStyle = cfg.accentColor;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 8, -4.5);
+      ctx.lineTo(hw - 8, -4.5);
+      ctx.lineTo(hw - 12, 2);
+      ctx.lineTo(-hw + 6, 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bolted chrome bed roll-bar + overhead spotlight pod
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 6.2;
+      ctx.beginPath();
+      ctx.moveTo(-36, -15);
+      ctx.lineTo(-18, cfg.roofLocalY + 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(-36, -15);
+      ctx.lineTo(-18, cfg.roofLocalY + 2);
+      ctx.stroke();
+
+      // Cab window + pitch-reactive glare
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.beginPath();
+      ctx.moveTo(-10, -16);
+      ctx.lineTo(-10, cfg.roofLocalY + 5);
+      ctx.lineTo(13, cfg.roofLocalY + 5);
+      ctx.lineTo(21, -16);
+      ctx.closePath();
+      ctx.fill();
+      const glM = Math.max(-4, Math.min(4, pitchShift * 0.25));
+      ctx.fillStyle = 'rgba(255,255,255,0.26)';
+      ctx.beginPath();
+      ctx.moveTo(3 + glM, cfg.roofLocalY + 6);
+      ctx.lineTo(10 + glM, cfg.roofLocalY + 6);
+      ctx.lineTo(17 + glM * 0.5, -16);
+      ctx.lineTo(11 + glM * 0.5, -16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Heavy chrome bullbar & glowing headlight
+      ctx.fillStyle = '#CBD5E1';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(hw - 2, -10, 6.5, 19);
+      ctx.strokeRect(hw - 2, -10, 6.5, 19);
+      ctx.fillStyle = '#FEF9C3';
+      ctx.fillRect(hw - 5.5, -10, 4.5, 8);
+    } else if (cfg.id === 'desert_beast') {
+      // Matte obsidian & molten gold Trophy-Truck PRO livery over the lifted frame
+      ctx.fillStyle = '#0F172A';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 8);
+      ctx.lineTo(-hw + 3, -17);
+      ctx.lineTo(-18, -17);
+      ctx.lineTo(-12, cfg.roofLocalY);
+      ctx.lineTo(18, cfg.roofLocalY);
+      ctx.lineTo(28, -15);
+      ctx.lineTo(hw - 2, -12);
+      ctx.lineTo(hw + 1, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Molten gold racing armor stripes & hood scoop
+      const goldGrad = ctx.createLinearGradient(-hw, -12, hw, 6);
+      goldGrad.addColorStop(0, '#F59E0B');
+      goldGrad.addColorStop(0.5, '#FDE047');
+      goldGrad.addColorStop(1, '#D97706');
+      ctx.fillStyle = goldGrad;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 8, -7);
+      ctx.lineTo(hw - 10, -7);
+      ctx.lineTo(hw - 14, 1.5);
+      ctx.lineTo(-hw + 5, 1.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Roof LED spotlight bar
+      ctx.fillStyle = '#1E293B';
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(6, cfg.roofLocalY - 5, 14, 5, 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FEF9C3';
+      ctx.fillRect(17, cfg.roofLocalY - 4, 3, 3);
+
+      // Gold tinted armored cab glass
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(-9, -17);
+      ctx.lineTo(-9, cfg.roofLocalY + 5);
+      ctx.lineTo(14, cfg.roofLocalY + 5);
+      ctx.lineTo(22, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // PRO gold badge on door
+      ctx.fillStyle = '#FDE047';
+      ctx.font = '900 9px "Barlow Condensed", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PRO', 4, -2.5);
+
+      // Twin gold-trimmed LED headlights
+      ctx.fillStyle = '#FEF08A';
+      ctx.fillRect(hw - 5.5, -10, 5, 8);
+    } else if (cfg.id === 'peak_rocket') {
+      // Sleek carbon-cyan hyper-aero wedge chassis
+      const rocketGrad = ctx.createLinearGradient(0, cfg.roofLocalY, 0, 12);
+      rocketGrad.addColorStop(0, '#1E293B');
+      rocketGrad.addColorStop(0.5, '#0F172A');
+      rocketGrad.addColorStop(1, '#020617');
+
+      ctx.fillStyle = rocketGrad;
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 8);
+      ctx.lineTo(-hw + 4, -14);
+      ctx.lineTo(-22, -18);
+      ctx.lineTo(-6, cfg.roofLocalY);
+      ctx.lineTo(18, cfg.roofLocalY + 2);
+      ctx.lineTo(36, -11);
+      ctx.lineTo(hw + 2, -2);
+      ctx.lineTo(hw, 9);
+      ctx.lineTo(-hw + 6, 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Tall rear aerodynamic tail fin + cyan neon edge
+      ctx.fillStyle = '#0284C7';
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 6, -14);
+      ctx.lineTo(-hw - 10, -34);
+      ctx.lineTo(-hw + 12, -28);
+      ctx.lineTo(-hw + 18, -15);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Twin rear turbine afterburner cones
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(-hw - 7, -9, 8, 6);
+      ctx.fillRect(-hw - 7, -1, 8, 6);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(-hw - 8, -8, 2.5, 4);
+      ctx.fillRect(-hw - 8, 0, 2.5, 4);
+
+      // Glowing cyan aero stripe
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.moveTo(-hw + 12, -3);
+      ctx.lineTo(hw - 10, -1);
+      ctx.lineTo(hw - 14, 3);
+      ctx.lineTo(-hw + 10, 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Panoramic tinted fighter-jet canopy
+      const canopyGrad = ctx.createLinearGradient(-12, cfg.roofLocalY, 26, -10);
+      canopyGrad.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
+      canopyGrad.addColorStop(0.5, 'rgba(15, 23, 42, 0.88)');
+      canopyGrad.addColorStop(1, 'rgba(125, 211, 252, 0.45)');
+      ctx.fillStyle = canopyGrad;
+      ctx.beginPath();
+      ctx.moveTo(-16, -14);
+      ctx.lineTo(-5, cfg.roofLocalY + 4);
+      ctx.lineTo(15, cfg.roofLocalY + 5);
+      ctx.lineTo(28, -11);
+      ctx.closePath();
+      ctx.fill();
+
+      // Laser LED front blade headlight
+      ctx.fillStyle = '#E0F2FE';
+      ctx.fillRect(hw - 6, -3, 6.5, 4.5);
+    }
+  }
+
+  private drawWheel(ctx: CanvasRenderingContext2D, w: WheelState, vehicleId: VehicleId): void {
+    ctx.save();
+    ctx.translate(w.worldX, w.worldY);
+
+    const r = w.radius;
+    const lugCount = vehicleId === 'monster' ? 15 : 13;
+    const rimR = r * 0.56;
+
+    // Rotating deep-knobby tire treads + sidewall + beadlock dish rim
+    ctx.save();
+    ctx.rotate(w.spinAngle);
+
+    // Chunky sculpted off-road knobby tread blocks with sunlit top bevel
+    for (let i = 0; i < lugCount; i++) {
+      const a = (i / lugCount) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.fillStyle = '#0B0F15';
+      ctx.beginPath();
+      ctx.roundRect(r - 4.8, -4.1, 7.2, 8.2, 1.8);
+      ctx.fill();
+      // Subtle top rubber bevel edge so individual knobs read clearly
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.fillRect(r - 1.4, -3.1, 2.6, 2.2);
+      ctx.restore();
+    }
+
+    // Thick rubber tire carcass with sculpted sidewall gradient
+    const tireGrad = ctx.createRadialGradient(-r * 0.22, -r * 0.22, rimR * 0.9, 0, 0, r);
+    tireGrad.addColorStop(0, '#333D4B');
+    tireGrad.addColorStop(0.55, '#1D242E');
+    tireGrad.addColorStop(0.85, '#12171E');
+    tireGrad.addColorStop(1, '#090C11');
+    ctx.fillStyle = tireGrad;
+    ctx.strokeStyle = '#070A0E';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Raised molded rubber sidewall tread rib
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.67, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Dark recessed wheel well behind dish spokes
+    ctx.fillStyle = '#0B1220';
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Slotted ventilated steel disc brake rotor visible behind rim cutouts
+    ctx.fillStyle = '#94A3B8';
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.74, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Brushed alloy deep-dish rim ring + 6-spoke heavy off-road star
+    const rimGrad = ctx.createLinearGradient(-rimR, -rimR, rimR, rimR);
+    if (vehicleId === 'desert_beast') {
+      rimGrad.addColorStop(0, '#FEF08A');
+      rimGrad.addColorStop(0.5, '#F59E0B');
+      rimGrad.addColorStop(1, '#92400E');
+    } else if (vehicleId === 'peak_rocket') {
+      rimGrad.addColorStop(0, '#E0F2FE');
+      rimGrad.addColorStop(0.5, '#38BDF8');
+      rimGrad.addColorStop(1, '#0369A1');
+    } else {
+      rimGrad.addColorStop(0, '#F8FAFC');
+      rimGrad.addColorStop(0.5, vehicleId === 'rally' ? '#E2E8F0' : '#CBD5E1');
+      rimGrad.addColorStop(1, '#64748B');
+    }
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = vehicleId === 'monster' || vehicleId === 'desert_beast' ? 4.4 : 3.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR - 1.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 6 sculpted metallic spokes
+    const spokeCount = vehicleId === 'rally' || vehicleId === 'peak_rocket' ? 5 : 6;
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = vehicleId === 'monster' || vehicleId === 'desert_beast' ? 4.2 : 3.2;
+    ctx.lineCap = 'round';
+    for (let s = 0; s < spokeCount; s++) {
+      const a = (s / spokeCount) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * (rimR - 1.8), Math.sin(a) * (rimR - 1.8));
+      ctx.stroke();
+    }
+
+    // Peripheral beadlock bolts around outer alloy ring
+    ctx.fillStyle = '#334155';
+    const beadCount = 12;
+    for (let b = 0; b < beadCount; b++) {
+      const ba = (b / beadCount) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(ba) * (rimR - 1.2), Math.sin(ba) * (rimR - 1.2), 1.05, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center metallic hub cap + 5 lug nuts
+    ctx.fillStyle =
+      vehicleId === 'desert_beast'
+        ? '#FDE047'
+        : vehicleId === 'peak_rocket'
+          ? '#38BDF8'
+          : vehicleId === 'monster'
+            ? '#FACC15'
+            : vehicleId === 'buggy'
+              ? '#EA580C'
+              : '#2563EB';
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#E2E8F0';
+    for (let n = 0; n < 5; n++) {
+      const na = (n / 5) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(na) * rimR * 0.21, Math.sin(na) * rimR * 0.21, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    // Non-rotating red racing brake caliper inside the rim
+    ctx.fillStyle = '#DC2626';
+    ctx.strokeStyle = '#450A0A';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.72, -0.58, 0.35);
+    ctx.arc(0, 0, rimR * 0.48, 0.35, -0.58, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Warm sunlit upper rubber & alloy rim specular glint
+    ctx.strokeStyle = 'rgba(255, 248, 225, 0.34)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.87, -Math.PI * 0.78, -Math.PI * 0.22);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawParticles(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
+    for (let i = 0; i < sim.particles.length; i++) {
+      const p = sim.particles[i];
+      if (!p.active) continue;
+      const frac = p.life / p.maxLife;
+      const sz = p.size + (p.endSize - p.size) * frac;
+      if (sz <= 0.2) continue;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+      ctx.fillStyle = p.color;
+
+      if (p.kind === 'coin') {
+        // 4-point golden sparkle star burst!
+        ctx.translate(p.x, p.y);
+        ctx.rotate(frac * 2.4);
+        ctx.beginPath();
+        ctx.moveTo(0, -sz * 1.5);
+        ctx.lineTo(sz * 0.4, -sz * 0.4);
+        ctx.lineTo(sz * 1.5, 0);
+        ctx.lineTo(sz * 0.4, sz * 0.4);
+        ctx.lineTo(0, sz * 1.5);
+        ctx.lineTo(-sz * 0.4, sz * 0.4);
+        ctx.lineTo(-sz * 1.5, 0);
+        ctx.lineTo(-sz * 0.4, -sz * 0.4);
+        ctx.closePath();
+        ctx.fill();
+      } else if (p.kind === 'dirt') {
+        // Chunky angular mud/dirt clods sprayed from tire contact points
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.vx * 0.02 + frac * 4);
+        ctx.fillRect(-sz * 0.85, -sz * 0.65, sz * 1.7, sz * 1.3);
+      } else if (p.kind === 'confetti') {
+        // Spinning colorful celebratory confetti ribbons!
+        ctx.translate(p.x, p.y);
+        ctx.rotate(frac * 9 + p.vx * 0.03);
+        const flipScaleY = 0.35 + Math.abs(Math.cos(frac * 12 + p.x * 0.05)) * 0.65;
+        ctx.scale(1, flipScaleY);
+        ctx.fillRect(-sz * 0.9, -sz * 0.45, sz * 1.8, sz * 0.9);
+      } else if (p.kind === 'smoke') {
+        // Soft billowing exhaust smoke puff
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha *= 0.55;
+        ctx.beginPath();
+        ctx.arc(p.x - sz * 0.35, p.y - sz * 0.2, sz * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'gem') {
+        // Crystalline diamond shard particle
+        ctx.translate(p.x, p.y);
+        ctx.rotate(frac * 5.2);
+        ctx.beginPath();
+        ctx.moveTo(0, -sz * 1.45);
+        ctx.lineTo(sz * 0.9, 0);
+        ctx.lineTo(0, sz * 1.45);
+        ctx.lineTo(-sz * 0.9, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawPopups(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
+    for (let i = 0; i < sim.popups.length; i++) {
+      const pop = sim.popups[i];
+      const frac = pop.life / pop.maxLife;
+      const alpha = frac < 0.72 ? 1 : 1 - (frac - 0.72) / 0.28;
+      const popScale = pop.scale * (frac < 0.14 ? 0.75 + (frac / 0.14) * 0.32 : 1.0);
+
+      ctx.save();
+      ctx.translate(pop.x, pop.y);
+      ctx.scale(popScale, popScale);
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      ctx.font = '800 22px "Cairo", "Barlow Condensed", sans-serif';
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = 'rgba(10, 14, 20, 0.88)';
+      ctx.strokeText(pop.text, 0, 0);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, 0, 0);
+
+      if (pop.subtext) {
+        ctx.font = '700 13px "Cairo", sans-serif';
+        ctx.lineWidth = 3;
+        ctx.strokeText(pop.subtext, 0, 20);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillText(pop.subtext, 0, 20);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private drawWeatherOverlay(
+    ctx: CanvasRenderingContext2D,
+    biome: BiomeConfig,
+    activeWeather: BiomeConfig['weatherType'],
+    width: number,
+    height: number,
+    carVx: number,
+    dt: number,
+    time: number,
+    quality: 'low' | 'medium' | 'high' = 'high'
+  ): void {
+    const clampedDt = Math.min(dt, 0.05);
+    const step = quality === 'medium' ? 2 : 1;
+    ctx.save();
+
+    if (activeWeather === 'rain') {
+      ctx.strokeStyle = 'rgba(205, 232, 240, 0.38)';
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      for (let i = 0; i < this.weather.length; i += step) {
+        const w = this.weather[i];
+        w.x += (w.vx * 2.2 - carVx * 0.00055) * clampedDt;
+        w.y += (w.vy * 4.2 + 0.55) * clampedDt;
+        if (w.x < -0.05) w.x += 1.1;
+        if (w.x > 1.05) w.x -= 1.1;
+        if (w.y > 1.05) w.y -= 1.1;
+
+        const px = w.x * width;
+        const py = w.y * height;
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - 7, py + 22);
+      }
+      ctx.stroke();
+    } else if (activeWeather === 'snow') {
+      ctx.fillStyle = '#F8FCFF';
+      for (let i = 0; i < this.weather.length; i += step) {
+        const w = this.weather[i];
+        w.x += (Math.sin(time * 1.5 + w.phase) * 0.032 - carVx * 0.00028) * clampedDt;
+        w.y += (0.09 + w.vy * 0.55) * clampedDt;
+        if (w.x < -0.06) w.x += 1.12;
+        if (w.x > 1.06) w.x -= 1.12;
+        if (w.y > 1.05) w.y -= 1.1;
+
+        const px = w.x * width;
+        const py = w.y * height;
+        const r = Math.min(3.8, Math.max(1.4, w.size * 0.52));
+        ctx.globalAlpha = Math.min(0.85, w.alpha + 0.25);
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (activeWeather === 'dust') {
+      const isDesert = biome.id === 'desert' || biome.id === 'baghdad';
+      for (let i = 0; i < this.weather.length; i += step) {
+        const w = this.weather[i];
+        const speedMult = w.kind === 'streak' ? (isDesert ? 2.5 : 1.8) : isDesert ? 0.72 : 0.42;
+        w.x += (w.vx * speedMult - carVx * 0.00024 - (isDesert ? 0.03 : 0)) * clampedDt;
+        w.y +=
+          Math.sin(time * 1.4 + w.phase) * 0.02 * clampedDt +
+          (w.kind === 'leaf' && !isDesert ? 0.025 * clampedDt : 0);
+        if (w.x < -0.08) w.x += 1.16;
+        if (w.x > 1.08) w.x -= 1.16;
+        if (w.y < -0.05) w.y += 1.1;
+        if (w.y > 1.05) w.y -= 1.1;
+
+        const px = w.x * width;
+        const py = w.y * height;
+
+        if (w.kind === 'streak') {
+          ctx.globalAlpha = w.alpha * (isDesert ? 0.85 : 1);
+          ctx.strokeStyle = isDesert ? '#FDE68A' : '#FFFFFF';
+          ctx.lineWidth = isDesert ? 1.5 : 1.2;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + w.size * (isDesert ? 1.3 : 1), py + 2);
+          ctx.stroke();
+        } else if (w.kind === 'leaf' && !isDesert) {
+          ctx.globalAlpha = w.alpha * 0.72;
+          ctx.fillStyle = '#A7F3D0';
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(time * 2.2 + w.phase);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, w.size * 1.4, w.size * 0.65, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          ctx.globalAlpha = w.alpha * (isDesert ? 0.68 : 0.52);
+          ctx.fillStyle = isDesert ? '#FCD34D' : '#FEF3C7';
+          ctx.beginPath();
+          ctx.arc(px, py, w.size * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Dynamic screen-edge wind streaks + subtle Nitro/High-Speed radial vignette.
+   */
+  private drawSpeedLinesOverlay(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    speedKmh: number,
+    nitroActive: boolean,
+    time: number
+  ): void {
+    const strength = nitroActive ? 1 : Math.min(0.75, (speedKmh - 52) / 95);
+    if (strength <= 0.05) return;
+
+    ctx.save();
+
+    // Subtle radial speed/nitro peripheral vignette for arcade rush feel
+    if (nitroActive || speedKmh > 68) {
+      const vigAlpha = nitroActive ? 0.24 : Math.min(0.14, ((speedKmh - 68) / 85) * 0.14);
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const outerR = Math.hypot(cx, cy);
+      const vig = ctx.createRadialGradient(cx, cy, outerR * 0.54, cx, cy, outerR);
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(
+        1,
+        nitroActive
+          ? `rgba(14, 165, 233, ${vigAlpha.toFixed(3)})`
+          : `rgba(8, 15, 28, ${vigAlpha.toFixed(3)})`
+      );
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    ctx.lineCap = 'round';
+    const lineCount = nitroActive ? 20 : 10;
+
+    for (let i = 0; i < lineCount; i++) {
+      const seed = hash2D(i, 503);
+      const isTopBand = i % 2 === 0;
+      const bandY = isTopBand
+        ? (0.04 + seed * 0.24) * height
+        : (0.72 + seed * 0.24) * height;
+      const scroll = ((seed * 1.7 + time * (nitroActive ? 3.4 : 2.1)) % 1.35) - 0.18;
+      const xStart = (1 - scroll) * width;
+      const len = (58 + seed * 120) * (0.65 + strength * 0.65);
+
+      ctx.globalAlpha = strength * (nitroActive ? 0.36 : 0.2) * (0.6 + 0.4 * Math.sin(time * 18 + i));
+      ctx.strokeStyle = nitroActive && i % 3 === 0 ? '#7DD3FC' : '#FFFFFF';
+      ctx.lineWidth = nitroActive ? 2.3 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(xStart, bandY);
+      ctx.lineTo(xStart + len, bandY);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Fast-moving (~1.32x camera parallax) softly blurred dark foreground silhouette layer
+   * passing strictly along the bottom edge of the screen for dramatic 2.5D speed & depth
+   * without blocking the road or HUD pedals.
+   */
+  private drawForegroundParallax(
+    ctx: CanvasRenderingContext2D,
+    biome: BiomeConfig,
+    width: number,
+    height: number,
+    camX: number,
+    time: number
+  ): void {
+    const parallax = 1.32;
+    const scroll = camX * parallax;
+    const spacing = 220;
+    const startIdx = Math.floor((scroll - 160) / spacing);
+    const count = Math.ceil((width + 320) / spacing);
+
+    const silBase =
+      biome.id === 'desert'
+        ? '#1C0E08'
+        : biome.id === 'forest'
+          ? '#081211'
+          : biome.id === 'snow'
+            ? '#0C1622'
+            : '#0C1410';
+
+    ctx.save();
+    // Subtle dark feathered ground vignette along the bottom 28px to anchor the foreground plane
+    const edgeGrad = ctx.createLinearGradient(0, height - 34, 0, height);
+    edgeGrad.addColorStop(0, 'rgba(8, 12, 16, 0)');
+    edgeGrad.addColorStop(1, 'rgba(8, 12, 16, 0.42)');
+    ctx.fillStyle = edgeGrad;
+    ctx.fillRect(0, height - 34, width, 34);
+
+    // Render each silhouette with 2 soft outer feathered halo passes + dark core for optical DoF blur
+    // without triggering costly GPU ctx.filter passes
+    const drawSoftSilhouette = (traceFn: (pad: number) => void) => {
+      ctx.fillStyle = silBase;
+      ctx.globalAlpha = 0.14;
+      traceFn(7);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.24;
+      traceFn(3.5);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.62;
+      traceFn(0);
+      ctx.fill();
+    };
+
+    for (let i = 0; i < count; i++) {
+      const idx = startIdx + i;
+      const roll = hash2D(idx, 701);
+      // Keep sparse (~55% occupancy) so the bottom stays airy and never crowds the HUD
+      if (roll < 0.44) continue;
+
+      const worldX = idx * spacing + hash2D(idx, 709) * (spacing * 0.7);
+      const sx = worldX - scroll;
+      const scale = 0.78 + hash2D(idx, 719) * 0.52;
+      const kindRoll = hash2D(idx, 733);
+      const sway = Math.sin(time * 2.4 + idx * 1.1) * 3.5;
+
+      if (kindRoll < 0.42) {
+        // Sweeping dark foreground grass tuft silhouettes
+        const h = (32 + hash2D(idx, 743) * 26) * scale;
+        drawSoftSilhouette((pad) => {
+          ctx.beginPath();
+          ctx.moveTo(sx - 24 * scale - pad, height + 6);
+          ctx.quadraticCurveTo(sx - 18 * scale + sway * 0.4, height - h * 0.55, sx - 28 * scale + sway, height - h * 0.78 - pad * 0.5);
+          ctx.quadraticCurveTo(sx - 8 * scale, height - h * 0.3, sx - 4 * scale, height + 2);
+          ctx.quadraticCurveTo(sx + sway * 0.5, height - h * 0.68, sx + 4 * scale + sway * 1.1, height - h - pad * 0.6);
+          ctx.quadraticCurveTo(sx + 10 * scale, height - h * 0.35, sx + 12 * scale, height + 2);
+          ctx.quadraticCurveTo(sx + 20 * scale + sway * 0.6, height - h * 0.5, sx + 28 * scale + sway, height - h * 0.7 - pad * 0.4);
+          ctx.lineTo(sx + 26 * scale + pad, height + 6);
+          ctx.closePath();
+        });
+      } else if (kindRoll < 0.68) {
+        // Low angular foreground boulder silhouette
+        const rw = (36 + hash2D(idx, 751) * 26) * scale;
+        const rh = (22 + hash2D(idx, 757) * 16) * scale;
+        drawSoftSilhouette((pad) => {
+          ctx.beginPath();
+          ctx.moveTo(sx - rw - pad, height + 6);
+          ctx.lineTo(sx - rw * 0.65 - pad * 0.5, height - rh * 0.78 - pad * 0.5);
+          ctx.lineTo(sx - rw * 0.1, height - rh - pad * 0.6);
+          ctx.lineTo(sx + rw * 0.58 + pad * 0.5, height - rh * 0.68 - pad * 0.4);
+          ctx.lineTo(sx + rw + pad, height + 6);
+          ctx.closePath();
+        });
+      } else if (kindRoll < 0.86) {
+        // Soft bush tip canopy peeking up along the very bottom frame
+        const r = (24 + hash2D(idx, 761) * 16) * scale;
+        drawSoftSilhouette((pad) => {
+          ctx.beginPath();
+          ctx.arc(sx - r * 0.85, height - r * 0.25, r * 0.72 + pad, 0, Math.PI * 2);
+          ctx.arc(sx, height - r * 0.52, r * 0.9 + pad, 0, Math.PI * 2);
+          ctx.arc(sx + r * 0.85, height - r * 0.22, r * 0.68 + pad, 0, Math.PI * 2);
+        });
+      } else {
+        // Occasional dark weathered wooden fence post top zipping past in foreground
+        const ph = (44 + hash2D(idx, 769) * 18) * scale;
+        const pw = 11 * scale;
+        const tilt = (hash2D(idx, 773) - 0.5) * 6;
+        drawSoftSilhouette((pad) => {
+          ctx.beginPath();
+          ctx.moveTo(sx - pw * 0.5 - pad * 0.6, height + 6);
+          ctx.lineTo(sx - pw * 0.45 + tilt - pad * 0.6, height - ph - pad * 0.5);
+          ctx.lineTo(sx + pw * 0.45 + tilt + pad * 0.6, height - ph - 3 - pad * 0.5);
+          ctx.lineTo(sx + pw * 0.5 + pad * 0.6, height + 6);
+          ctx.closePath();
+        });
+      }
+    }
+
+    ctx.restore();
+  }
+}
+
+/**
+ * Helper to draw a static side-profile mini vehicle preview inside the Garage modal
+ */
+export function renderVehiclePreviewCanvas(
+  canvas: HTMLCanvasElement,
+  vehicleId: VehicleId,
+  equippedGadget: string
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = canvas.clientWidth || 260;
+  const h = canvas.clientHeight || 120;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const cfg = VEHICLES[vehicleId];
+  const sim = new GameSimulation(
+    'highlands',
+    vehicleId,
+    { engine: 1, suspension: 1, tires: 1, fuel: 1, awd: 1 },
+    equippedGadget as 'nitro' | 'magnet' | 'glider',
+    { nitro: 1, magnet: 1, glider: 1 }
+  );
+  const scale = vehicleId === 'monster' || vehicleId === 'desert_beast' ? 0.9 : 1.02;
+  ctx.translate(w * 0.5, h * 0.62);
+  ctx.scale(scale, scale);
+
+  // Garage floor shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, 32, 72, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const b = sim.body;
+  const ox = b.x;
+  const oy = b.y + 18;
+  b.x = 0;
+  b.y = -18;
+  b.rearWheel.worldX -= ox;
+  b.rearWheel.worldY -= oy;
+  b.frontWheel.worldX -= ox;
+  b.frontWheel.worldY -= oy;
+  b.gliderDeploy = equippedGadget === 'glider' ? 0.85 : 0;
+
+  const renderer = new GameRenderer();
+  renderer.drawVehicle(ctx, b, cfg, equippedGadget, 0.5, false);
+
+  ctx.restore();
+}

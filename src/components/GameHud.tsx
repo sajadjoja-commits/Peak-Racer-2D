@@ -45,11 +45,11 @@ export const GameHud: React.FC<GameHudProps> = ({
 }) => {
   const isLargeControls = controlSize === 'large';
   const pedalSizeClass = isLargeControls
-    ? 'h-[124px] w-[108px] sm:h-[146px] sm:w-[136px]'
-    : 'h-[108px] w-[96px] sm:h-[126px] sm:w-[118px]';
-  const nitroPosSizeClass = isLargeControls
-    ? 'bottom-[136px] right-[72px] h-[74px] w-[76px] sm:bottom-[158px] sm:right-[96px] sm:h-[84px] sm:w-[88px]'
-    : 'bottom-[120px] right-[62px] h-[66px] w-[68px] sm:bottom-[138px] sm:right-[84px] sm:h-[76px] sm:w-[80px]';
+    ? 'h-[112px] w-[104px] sm:h-[132px] sm:w-[126px] [@media(max-height:500px)]:h-[96px] [@media(max-height:500px)]:w-[100px]'
+    : 'h-[96px] w-[92px] sm:h-[116px] sm:w-[112px] [@media(max-height:500px)]:h-[84px] [@media(max-height:500px)]:w-[90px]';
+  const nitroSizeClass = isLargeControls
+    ? 'h-[76px] w-[76px] sm:h-[84px] sm:w-[86px] [@media(max-height:500px)]:h-[72px] [@media(max-height:500px)]:w-[74px]'
+    : 'h-[66px] w-[68px] sm:h-[74px] sm:w-[78px] [@media(max-height:500px)]:h-[64px] [@media(max-height:500px)]:w-[68px]';
   const fuelPct = Math.max(0, Math.min(100, Math.round(hud.fuelRatio * 100)));
   const fuelColor =
     hud.fuelRatio < 0.25 ? '#EF4444' : hud.fuelRatio < 0.5 ? '#F59E0B' : '#22C55E';
@@ -90,12 +90,12 @@ export const GameHud: React.FC<GameHudProps> = ({
     <div
       dir="ltr"
       onContextMenu={(e) => e.preventDefault()}
-      className="pointer-events-none fixed inset-0 z-20 flex select-none flex-col justify-between p-3 sm:p-5"
+      className="safe-screen-pad pointer-events-none fixed inset-0 z-20 flex select-none flex-col justify-between p-2.5 sm:p-4 lg:p-5"
     >
       {/* TOP PERIMETER: Left Telemetry + Center Mode/Stunt Popup + Right Utilities */}
       <div className="flex items-start justify-between gap-1.5 sm:gap-2">
         {/* Top-Left Telemetry Cluster */}
-        <div className="carbon-hud flex min-w-[186px] max-w-[222px] flex-col gap-1.5 rounded-2xl border border-white/18 px-2.5 py-2 sm:min-w-[310px] sm:max-w-none sm:gap-2.5 sm:px-4.5 sm:py-3">
+        <div className="carbon-hud flex min-w-[186px] max-w-[230px] flex-col gap-1.5 rounded-2xl border border-white/18 px-2.5 py-2 sm:min-w-[260px] sm:max-w-[310px] sm:gap-2 sm:px-3.5 sm:py-2.5 [@media(max-height:500px)]:min-w-[205px] [@media(max-height:500px)]:max-w-[250px] [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1.5">
           {/* Fuel Bar with Prominent Red Fuel Can Icon */}
           <div className="flex items-center gap-2 sm:gap-3">
             <div
@@ -151,15 +151,15 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* Distance + Coins + Rare Gems Row */}
           <div className="flex items-center justify-between gap-1.5 border-t border-white/12 pt-1.5 sm:gap-2.5 sm:pt-2">
-            <div className="flex items-baseline gap-1 sm:gap-1.5">
+            <div className="flex shrink-0 items-baseline gap-1 whitespace-nowrap sm:gap-1.5">
               <span
-                className="font-mono-num text-[20px] font-extrabold leading-none tracking-tight text-white tabular-nums sm:text-[32px]"
+                className="font-mono-num text-lg font-extrabold leading-none tracking-tight text-white tabular-nums sm:text-[26px] lg:text-[32px] [@media(max-height:500px)]:text-lg"
                 data-testid="hud-distance"
               >
                 {hud.distance}m
               </span>
               {hud.gameMode === 'stages' && (
-                <span className="font-mono-num text-[10px] font-semibold text-slate-400 tabular-nums sm:text-[13px]">
+                <span className="font-mono-num text-[10px] font-semibold text-slate-400 tabular-nums sm:text-xs">
                   / {hud.stageLength}m
                 </span>
               )}
@@ -283,21 +283,21 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
         </div>
 
-        {/* Top-Center Desktop Time Attack Clock + Transient Stunt / Air-Time Popup */}
-        <div className="hidden flex-col items-center gap-1.5 pt-1 sm:flex">
+        {/* Top-Center Time Attack Clock + Transient Stunt / Air-Time Popup */}
+        <div className="flex flex-col items-center gap-1 pt-0.5 sm:gap-1.5 sm:pt-1">
           {hud.gameMode === 'time_attack' && (
             <div
-              className={`flex items-center gap-2 rounded-xl border px-4 py-1.5 shadow-xl ${
+              className={`hidden items-center gap-2 rounded-xl border px-3.5 py-1 shadow-xl sm:flex sm:px-4 sm:py-1.5 ${
                 hud.lowTime
                   ? 'animate-fuel-alert border-red-400/80 bg-red-950/90 text-red-200'
                   : 'border-rose-400/45 bg-[#0B1119]/92 text-white'
               }`}
             >
-              <svg viewBox="0 0 24 24" className="h-5 w-5 text-rose-400" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+              <svg viewBox="0 0 24 24" className="h-4 w-4 text-rose-400 sm:h-5 sm:w-5" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                 <circle cx="12" cy="13" r="8" />
                 <path strokeLinecap="round" d="M12 9v4l2.5 2.5M9 2h6" />
               </svg>
-              <span className="font-mono-num text-2xl font-black tabular-nums">
+              <span className="font-mono-num text-lg font-black tabular-nums sm:text-2xl">
                 {hud.timeRemaining.toFixed(1)}s
               </span>
             </div>
@@ -307,12 +307,12 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div
               key={hud.stuntBanner.id}
               dir="rtl"
-              className="rounded-xl border border-amber-400/50 bg-[#0C1219]/92 px-4 py-1.5 text-center shadow-lg"
+              className="rounded-xl border border-amber-400/50 bg-[#0C1219]/92 px-3 py-1 text-center shadow-lg sm:px-4 sm:py-1.5"
             >
-              <div className="font-display text-2xl font-black leading-tight text-amber-300">
+              <div className="font-display text-base font-black leading-tight text-amber-300 sm:text-2xl">
                 {hud.stuntBanner.label}
               </div>
-              <div className="text-xs font-bold text-emerald-300 tabular-nums">
+              <div className="text-[11px] font-bold text-emerald-300 tabular-nums sm:text-xs">
                 {hud.stuntBanner.bonus}
               </div>
             </div>
@@ -320,7 +320,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           {hud.airTime >= 0.7 && (
             <div
               dir="rtl"
-              className="font-display text-xl font-extrabold text-sky-200 hud-text-shadow tabular-nums"
+              className="font-display text-sm font-extrabold text-sky-200 hud-text-shadow tabular-nums sm:text-xl"
             >
               في الهواء {hud.airTime.toFixed(1)}s
             </div>
@@ -449,15 +449,16 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM PERIMETER: Large Metallic Brake (left) · Larger Glowing Speedometer (center) · Elevated-Left Nitro + Large Metallic Gas (right) */}
+      {/* BOTTOM PERIMETER: Large Metallic Brake (left) · Larger Glowing Speedometer (center) · Nitro + Large Metallic Gas (right) */}
       <div className="flex items-end justify-between gap-2 pb-0.5 sm:gap-4 sm:pb-1">
         {/* Left Rugged Metallic BRAKE Pedal */}
         <button
           type="button"
           tabIndex={-1}
+          data-testid="brake-pedal-btn"
           aria-label="فرامل وتعديل الميلان للأمام"
           {...bindTouchPedal('brake')}
-          className={`pointer-events-auto relative flex ${pedalSizeClass} select-none flex-col items-center justify-between overflow-hidden rounded-2xl border-2 px-2.5 py-2.5 shadow-2xl transition-transform duration-75 sm:px-3 sm:py-3 ${
+          className={`pointer-events-auto relative flex ${pedalSizeClass} select-none flex-col items-center justify-between overflow-hidden rounded-2xl border-2 px-2.5 py-2 shadow-2xl transition-transform duration-75 sm:px-3 sm:py-2.5 ${
             activeInput.brake
               ? 'translate-y-1.5 scale-[0.96] border-red-400 bg-gradient-to-b from-red-500 via-red-600 to-red-800 text-white shadow-[0_0_24px_rgba(239,68,68,0.55)]'
               : 'border-slate-400/45 bg-gradient-to-b from-[#334155]/95 via-[#1E293B]/95 to-[#0F172A]/95 text-slate-100 shadow-[inset_0_2px_0_rgba(255,255,255,0.22),0_10px_22px_rgba(0,0,0,0.55)] hover:border-red-400/75'
@@ -473,13 +474,13 @@ export const GameHud: React.FC<GameHudProps> = ({
           <span className="pointer-events-none absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-slate-950/80 ring-1 ring-white/25" />
           <span className="pointer-events-none absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-slate-950/80 ring-1 ring-white/25" />
 
-          <span className="font-display pt-0.5 text-lg font-black leading-none sm:text-xl">فرامل</span>
+          <span className="font-display pt-0.5 text-base font-black leading-none sm:text-xl">فرامل</span>
 
           <div className="flex w-full flex-col gap-1.5 px-1 sm:gap-2">
             {[0, 1, 2, 3].map((slot) => (
               <span
                 key={slot}
-                className={`h-2 w-full rounded-full border-b ${
+                className={`h-1.5 w-full rounded-full border-b sm:h-2 ${
                   activeInput.brake
                     ? 'border-red-300/60 bg-red-950/55'
                     : 'border-white/20 bg-slate-950/75'
@@ -488,7 +489,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             ))}
           </div>
 
-          <span className="font-mono-num hidden text-xs font-bold tracking-wider opacity-80 sm:block">
+          <span className="font-mono-num hidden text-xs font-bold tracking-wider opacity-80 lg:block">
             A / ←
           </span>
         </button>
@@ -499,8 +500,8 @@ export const GameHud: React.FC<GameHudProps> = ({
             {hud.speedKmh} KM/H
           </span>
         ) : (
-        <div className="carbon-hud flex items-center gap-3 rounded-2xl border border-white/18 px-3 py-2 sm:gap-4 sm:px-5 sm:py-2.5">
-          <div className="relative h-[78px] w-[124px] sm:h-[96px] sm:w-[158px]">
+        <div className="carbon-hud flex items-center gap-2.5 rounded-2xl border border-white/18 px-2.5 py-1.5 sm:gap-3.5 sm:px-4 sm:py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1.5">
+          <div className="relative h-[68px] w-[110px] sm:h-[86px] sm:w-[142px] [@media(max-height:500px)]:h-[64px] [@media(max-height:500px)]:w-[106px]">
             <svg viewBox="0 0 140 88" className="h-full w-full overflow-visible" aria-hidden="true">
               <defs>
                 <linearGradient id="rpmArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
@@ -570,19 +571,19 @@ export const GameHud: React.FC<GameHudProps> = ({
             {/* Clean Numeric KM/H Readout */}
             <div className="absolute inset-x-0 -bottom-0.5 flex items-baseline justify-center gap-0.5">
               <span
-                className="font-mono-num text-base font-extrabold leading-none text-white sm:text-xl"
+                className="font-mono-num text-sm font-extrabold leading-none text-white sm:text-lg [@media(max-height:500px)]:text-sm"
                 data-testid="hud-speed"
               >
                 {hud.speedKmh}
               </span>
-              <span className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:text-xs">
+              <span className="font-mono-num text-[9px] font-bold uppercase tracking-wider text-slate-400 sm:text-[11px]">
                 KM/H
               </span>
             </div>
           </div>
 
           {/* Desktop Gadget Status / Nitro Meter */}
-          <div className="hidden min-w-[84px] flex-col gap-1.5 border-l border-white/12 pl-3.5 text-right sm:flex">
+          <div className="hidden min-w-[78px] flex-col gap-1.5 border-l border-white/12 pl-3 text-right lg:flex">
             <span className="text-xs font-extrabold text-slate-300">{gadgetCfg.shortLabel}</span>
             {equippedGadget === 'nitro' ? (
               <>
@@ -609,16 +610,17 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
         )}
 
-        {/* Right Side: Elevated-Left NITRO Button + Large Rugged Metallic GAS Pedal */}
-        <div className="pointer-events-none relative flex items-end justify-end">
+        {/* Right Side: NITRO Button cleanly beside Large Rugged Metallic GAS Pedal (never collides with top bar) */}
+        <div className="pointer-events-none relative flex items-end justify-end gap-2 sm:gap-2.5">
           {equippedGadget === 'nitro' && (
             <button
               type="button"
               tabIndex={-1}
+              data-testid="nitro-pedal-btn"
               aria-label="تشغيل النيترو"
               {...bindTouchPedal('nitro')}
               disabled={hud.nitroCharge < 0.06}
-              className={`pointer-events-auto absolute ${nitroPosSizeClass} flex select-none flex-col items-center justify-between overflow-hidden rounded-2xl border-2 px-1.5 py-2 shadow-2xl transition-transform duration-75 sm:px-2 sm:py-2.5 ${
+              className={`pointer-events-auto relative flex ${nitroSizeClass} select-none flex-col items-center justify-between overflow-hidden rounded-2xl border-2 px-1.5 py-1.5 shadow-2xl transition-transform duration-75 sm:px-2 sm:py-2 ${
                 activeInput.nitro && hud.nitroCharge > 0.05
                   ? 'translate-y-1 scale-95 border-sky-200 bg-gradient-to-b from-sky-400 to-sky-600 text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.75)]'
                   : hud.nitroCharge >= 0.15
@@ -649,7 +651,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             data-testid="gas-pedal-btn"
             aria-label="بنزين وتعديل الميلان للخلف"
             {...bindTouchPedal('gas')}
-            className={`pointer-events-auto relative flex ${pedalSizeClass} select-none flex-col items-center justify-between overflow-hidden rounded-2xl border-2 px-2.5 py-2.5 shadow-2xl transition-transform duration-75 sm:px-3 sm:py-3 ${
+            className={`pointer-events-auto relative flex ${pedalSizeClass} select-none flex-col items-center justify-between overflow-hidden rounded-2xl border-2 px-2.5 py-2 shadow-2xl transition-transform duration-75 sm:px-3 sm:py-2.5 ${
               activeInput.gas
                 ? 'translate-y-1.5 scale-[0.96] border-emerald-300 bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-700 text-slate-950 shadow-[0_0_24px_rgba(52,211,153,0.55)]'
                 : 'border-slate-400/45 bg-gradient-to-b from-[#334155]/95 via-[#1E293B]/95 to-[#0F172A]/95 text-slate-100 shadow-[inset_0_2px_0_rgba(255,255,255,0.22),0_10px_22px_rgba(0,0,0,0.55)] hover:border-emerald-400/75'
@@ -665,13 +667,13 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span className="pointer-events-none absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-slate-950/80 ring-1 ring-white/25" />
             <span className="pointer-events-none absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-slate-950/80 ring-1 ring-white/25" />
 
-            <span className="font-display pt-0.5 text-lg font-black leading-none sm:text-xl">بنزين</span>
+            <span className="font-display pt-0.5 text-base font-black leading-none sm:text-xl">بنزين</span>
 
             <div className="flex w-full flex-col gap-1.5 px-1 sm:gap-2">
               {[0, 1, 2, 3].map((slot) => (
                 <span
                   key={slot}
-                  className={`h-2 w-full rounded-full border-b ${
+                  className={`h-1.5 w-full rounded-full border-b sm:h-2 ${
                     activeInput.gas
                       ? 'border-emerald-200/70 bg-emerald-950/45'
                       : 'border-white/20 bg-slate-950/75'
@@ -680,7 +682,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               ))}
             </div>
 
-            <span className="font-mono-num hidden text-xs font-bold tracking-wider opacity-80 sm:block">
+            <span className="font-mono-num hidden text-xs font-bold tracking-wider opacity-80 lg:block">
               D / →
             </span>
           </button>

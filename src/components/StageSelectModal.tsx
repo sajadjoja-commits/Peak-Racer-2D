@@ -289,17 +289,17 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
       testId="stage-select-modal"
       accent="amber"
     >
-      <div className="carbon-panel racing-modal-enter relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/28">
+      <div className="carbon-panel racing-modal-enter relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/28">
         {/* Top metallic gold accent bevel */}
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-amber-400 via-yellow-200 to-sky-400"
           aria-hidden="true"
         />
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0A1019]/80 px-5 py-4">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/80 px-4 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="font-display text-2xl font-black text-white sm:text-3xl">
+              <h2 className="font-display text-xl font-black text-white sm:text-2xl lg:text-3xl">
                 المراحل والمدن
               </h2>
               <span className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-xs font-black text-amber-300">

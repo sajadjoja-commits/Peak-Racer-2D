@@ -192,16 +192,16 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       testId="garage-modal"
       accent="sky"
     >
-      <div className="carbon-panel racing-modal-enter relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-sky-400/28">
+      <div className="carbon-panel racing-modal-enter relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-sky-400/28">
         {/* Top metallic sky-gold accent bar */}
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-sky-400 via-cyan-200 to-amber-400"
           aria-hidden="true"
         />
         {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0A1019]/80 px-5 py-4">
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <h2 className="font-display text-2xl font-black text-white sm:text-3xl">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/80 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h2 className="font-display text-xl font-black text-white sm:text-2xl lg:text-3xl">
               الكراج
             </h2>
             {/* Coins Balance */}
@@ -335,8 +335,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           </button>
         </div>
 
+        {/* Scrollable Showroom + Tab Body so short landscape screens always have room for cards */}
+        <div className="modal-scroll flex-1 overflow-y-auto">
         {/* Glowing Spotlight Turntable Vehicle Showroom Pedestal */}
-        <div className="garage-spotlight-stage relative flex flex-col items-center justify-between gap-4 overflow-hidden border-b border-white/10 px-5 py-4 sm:flex-row">
+        <div className="garage-spotlight-stage relative flex flex-col items-center justify-between gap-3 overflow-hidden border-b border-white/10 px-4 py-3 sm:flex-row sm:gap-4 sm:px-5 sm:py-4">
           {/* Top spotlight fixture flare */}
           <div
             className="pointer-events-none absolute left-1/2 top-0 h-1 w-44 -translate-x-1/2 rounded-b-full bg-gradient-to-r from-transparent via-sky-300/80 to-transparent shadow-[0_0_24px_rgba(56,189,248,0.8)]"
@@ -452,7 +454,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         </div>
 
         {/* Tab Body */}
-        <div className="modal-scroll flex-1 overflow-y-auto p-5">
+        <div className="p-4 sm:p-5">
           {tab === 'upgrades' && (
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               {UPGRADE_ORDER.map((key, idx) => {
@@ -835,6 +837,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               })}
             </div>
           )}
+        </div>
         </div>
       </div>
     </StudioModalBackdrop>

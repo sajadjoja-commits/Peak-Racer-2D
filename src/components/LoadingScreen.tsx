@@ -182,38 +182,38 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       </div>
 
       {/* Center Dramatic Showcase Lockup */}
-      <div className="relative z-10 mx-auto mt-auto mb-5 flex w-full max-w-3xl flex-col items-center px-5 text-center sm:mb-7">
+      <div className="relative z-10 mx-auto mt-auto mb-3 flex w-full max-w-3xl flex-col items-center px-4 text-center sm:mb-5 lg:mb-7 [@media(max-height:460px)]:mb-2">
         {mode === 'boot' ? (
           <>
             <h1
-              className="font-display bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#EA580C] bg-clip-text text-5xl font-black leading-tight text-transparent sm:text-7xl"
+              className="font-display bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#EA580C] bg-clip-text text-4xl font-black leading-tight text-transparent sm:text-6xl lg:text-7xl [@media(max-height:460px)]:text-3xl"
               style={{ filter: 'drop-shadow(0 8px 24px rgba(0, 0, 0, 0.94))' }}
             >
               قمة السرعة
             </h1>
-            <div className="mt-1.5 flex items-center justify-center gap-3">
-              <span className="h-[2.5px] w-12 rounded-full bg-gradient-to-l from-amber-400 to-transparent" />
-              <span className="font-mono-num text-xs font-black tracking-[0.34em] text-sky-100 hud-text-shadow sm:text-sm">
+            <div className="mt-1 flex items-center justify-center gap-3">
+              <span className="h-[2.5px] w-10 rounded-full bg-gradient-to-l from-amber-400 to-transparent sm:w-12" />
+              <span className="font-mono-num text-[11px] font-black tracking-[0.34em] text-sky-100 hud-text-shadow sm:text-sm">
                 PEAK RACER
               </span>
-              <span className="h-[2.5px] w-12 rounded-full bg-gradient-to-r from-sky-400 to-transparent" />
+              <span className="h-[2.5px] w-10 rounded-full bg-gradient-to-r from-sky-400 to-transparent sm:w-12" />
             </div>
-            <p className="mt-2.5 max-w-md text-xs font-bold text-slate-100/95 hud-text-shadow sm:text-sm">
+            <p className="mt-1.5 max-w-md text-xs font-bold text-slate-100/95 hud-text-shadow sm:mt-2.5 sm:text-sm [@media(max-height:460px)]:hidden">
               تحدّي المرتفعات والصحارى والقمم الثلجية بفيزياء قيادة واقعية
             </p>
           </>
         ) : (
           <div className="flex flex-col items-center">
-            <span className="mb-1.5 text-xs font-black tracking-widest text-amber-300/95 hud-text-shadow sm:text-sm">
+            <span className="mb-1 text-xs font-black tracking-widest text-amber-300/95 hud-text-shadow sm:mb-1.5 sm:text-sm">
               الاستعداد للانطلاق · {stageMeta.regionLabel}
             </span>
             <h2
-              className="font-display bg-gradient-to-b from-white via-amber-100 to-amber-400 bg-clip-text text-4xl font-black leading-tight text-transparent sm:text-6xl"
+              className="font-display bg-gradient-to-b from-white via-amber-100 to-amber-400 bg-clip-text text-3xl font-black leading-tight text-transparent sm:text-5xl lg:text-6xl [@media(max-height:460px)]:text-2xl"
               style={{ filter: 'drop-shadow(0 8px 22px rgba(0, 0, 0, 0.92))' }}
             >
               {biome.name}
             </h2>
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2 sm:mt-3 sm:gap-2.5">
               {gameMode === 'stages' && (
                 <div className="carbon-hud flex items-center gap-1.5 rounded-xl border border-amber-400/35 px-3 py-1 text-xs font-extrabold text-amber-200 sm:text-sm">
                   <span>المسافة المطلوبة:</span>
@@ -232,8 +232,8 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       </div>
 
       {/* Bottom Dock: Pro Tip + Glowing Racing Progress Bar */}
-      <div className="relative z-10 mx-auto w-full max-w-2xl px-4 pb-5 sm:px-8 sm:pb-8">
-        <div className="carbon-panel rounded-2xl border border-white/16 px-4 py-3.5 sm:px-5 sm:py-4">
+      <div className="relative z-10 mx-auto w-full max-w-2xl px-4 pb-3 sm:px-8 sm:pb-6 lg:pb-8 [@media(max-height:460px)]:pb-2.5">
+        <div className="carbon-panel rounded-2xl border border-white/16 px-3.5 py-2.5 sm:px-5 sm:py-4">
           {/* Pro Tip Row */}
           <div className="mb-3 flex items-center gap-2.5 border-b border-white/10 pb-2.5 text-right">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-400/18 text-amber-300 ring-1 ring-amber-400/40">

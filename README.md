@@ -6,8 +6,8 @@
 
 يمكنك تحميل ملف **APK** وتثبيته مباشرة على هاتفك الأندرويد من داخل المستودع:
 
-- **[⬇️ تحميل مباشر لملف Peak-Racer-2D-v1.0.0.apk](https://github.com/sajadjoja-commits/Peak-Racer-2D/raw/main/releases/Peak-Racer-2D-v1.0.0.apk)**
-- أو تصفّح الملف من هنا: [`releases/Peak-Racer-2D-v1.0.0.apk`](releases/Peak-Racer-2D-v1.0.0.apk)
+- **[⬇️ تحميل مباشر لملف Peak-Racer-2D-v1.0.1.apk (الأحدث)](https://github.com/sajadjoja-commits/Peak-Racer-2D/raw/main/releases/Peak-Racer-2D-v1.0.1.apk)**
+- أو تصفّح الملف من هنا: [`releases/Peak-Racer-2D-v1.0.1.apk`](releases/Peak-Racer-2D-v1.0.1.apk)
 
 > **ملاحظة التثبيت:** بعد تحميل الملف على جهاز الأندرويد، افتحه ووافق على **تثبيت التطبيقات من مصادر غير معروفة** إذا طُلب منك.
 

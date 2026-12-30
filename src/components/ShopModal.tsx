@@ -141,7 +141,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
 
   return (
     <StudioModalBackdrop ariaLabel="متجر قمة السرعة" testId="shop-modal" accent="amber">
-      <div className="carbon-panel racing-modal-enter relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/30">
+      <div className="carbon-panel racing-modal-enter relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/30">
         {/* Top metallic gold-to-cyan hairline accent */}
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-amber-400 via-yellow-200 to-cyan-400"
@@ -149,9 +149,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         />
 
         {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0A1019]/85 px-5 py-4">
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <h2 className="font-display text-2xl font-black text-white sm:text-3xl">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/85 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h2 className="font-display text-xl font-black text-white sm:text-2xl lg:text-3xl">
               المتجر
             </h2>
             <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-1 text-sm font-black text-amber-300">

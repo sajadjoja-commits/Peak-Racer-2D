@@ -30,7 +30,7 @@ export const StudioModalBackdrop: React.FC<StudioModalBackdropProps> = ({
   return (
     <div
       dir="rtl"
-      className={`studio-modal-backdrop racing-backdrop-enter fixed inset-0 ${zIndexClass} flex items-center justify-center overflow-hidden p-3 sm:p-6`}
+      className={`studio-modal-backdrop racing-backdrop-enter safe-screen-pad fixed inset-0 ${zIndexClass} flex items-center justify-center overflow-hidden p-2 sm:p-4 lg:p-6`}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}

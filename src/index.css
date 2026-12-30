@@ -61,8 +61,40 @@
 
 .modal-scroll {
   touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: rgba(245, 158, 11, 0.42) rgba(15, 23, 42, 0.45);
+}
+
+.modal-scroll * {
+  touch-action: pan-y;
+}
+
+.modal-scroll .racing-slider {
+  touch-action: pan-x;
+}
+
+/* Safe-area padding helper for notched Android/iOS landscape devices */
+.safe-screen-pad {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+/* Compact HUD/Title adaptation for short mobile landscape screens (340px-520px tall) */
+@media (max-height: 520px) {
+  .landscape-compact-title {
+    padding-top: max(0.45rem, env(safe-area-inset-top)) !important;
+    padding-bottom: max(0.45rem, env(safe-area-inset-bottom)) !important;
+    padding-left: max(0.75rem, env(safe-area-inset-left)) !important;
+    padding-right: max(0.75rem, env(safe-area-inset-right)) !important;
+  }
+
+  .landscape-hide {
+    display: none !important;
+  }
 }
 
 /* ============================================================================

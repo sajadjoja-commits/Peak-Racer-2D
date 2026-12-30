@@ -25,32 +25,32 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       zIndexClass="z-30"
       accent="amber"
     >
-      <div className="carbon-panel racing-modal-enter relative w-full max-w-sm overflow-hidden rounded-2xl border border-amber-400/28 p-6">
+      <div className="carbon-panel racing-modal-enter modal-scroll relative max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-amber-400/28 p-4 sm:p-6">
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-amber-400 via-yellow-200 to-sky-400"
           aria-hidden="true"
         />
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300 sm:h-11 sm:w-11">
             <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
               <rect x="6" y="4" width="4" height="16" rx="1" />
               <rect x="14" y="4" width="4" height="16" rx="1" />
             </svg>
           </div>
           <div>
-            <h2 className="font-display text-3xl font-black leading-none text-white">إيقاف مؤقت</h2>
+            <h2 className="font-display text-2xl font-black leading-none text-white sm:text-3xl">إيقاف مؤقت</h2>
             <p className="mt-1 text-xs text-slate-400">
               استعد لمواصلة تسلق المرتفعات
             </p>
           </div>
         </div>
 
-        <div className="mt-6 flex flex-col gap-2.5">
+        <div className="mt-4 flex flex-col gap-2 sm:mt-6 sm:gap-2.5">
           <button
             type="button"
             data-testid="pause-resume-btn"
             onClick={onResume}
-            className="min-h-[48px] w-full rounded-xl bg-gradient-to-l from-amber-300 via-amber-500 to-orange-500 px-5 py-2.5 font-display text-xl font-black text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.38)] transition-all hover:brightness-105 active:scale-95"
+            className="min-h-[44px] w-full rounded-xl bg-gradient-to-l from-amber-300 via-amber-500 to-orange-500 px-5 py-2 font-display text-lg font-black text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.38)] transition-all hover:brightness-105 active:scale-95 sm:min-h-[48px] sm:py-2.5 sm:text-xl"
           >
             استمرار
           </button>
@@ -59,17 +59,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             type="button"
             data-testid="pause-restart-btn"
             onClick={onRestart}
-            className="carbon-subcard min-h-[44px] w-full rounded-xl border border-white/15 px-5 py-2.5 text-sm font-extrabold text-white transition-all hover:border-amber-400/50 hover:bg-[#1A2636] active:scale-95"
+            className="carbon-subcard min-h-[40px] w-full rounded-xl border border-white/15 px-5 py-2 text-sm font-extrabold text-white transition-all hover:border-amber-400/50 hover:bg-[#1A2636] active:scale-95 sm:min-h-[44px] sm:py-2.5"
           >
             إعادة المرحلة
           </button>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
             <button
               type="button"
               data-testid="pause-garage-btn"
               onClick={onOpenGarage}
-              className="carbon-subcard min-h-[44px] rounded-xl border border-sky-400/25 px-4 py-2.5 text-sm font-extrabold text-sky-100 transition-all hover:border-sky-400/70 hover:bg-[#1A2636] active:scale-95"
+              className="carbon-subcard min-h-[40px] rounded-xl border border-sky-400/25 px-4 py-2 text-sm font-extrabold text-sky-100 transition-all hover:border-sky-400/70 hover:bg-[#1A2636] active:scale-95 sm:min-h-[44px] sm:py-2.5"
             >
               الكراج
             </button>
@@ -78,7 +78,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               type="button"
               data-testid="pause-settings-btn"
               onClick={onOpenSettings}
-              className="carbon-subcard min-h-[44px] rounded-xl border border-white/15 px-4 py-2.5 text-sm font-extrabold text-slate-100 transition-all hover:border-amber-400/60 hover:bg-[#1A2636] active:scale-95"
+              className="carbon-subcard min-h-[40px] rounded-xl border border-white/15 px-4 py-2 text-sm font-extrabold text-slate-100 transition-all hover:border-amber-400/60 hover:bg-[#1A2636] active:scale-95 sm:min-h-[44px] sm:py-2.5"
             >
               الإعدادات
             </button>
@@ -88,7 +88,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             type="button"
             data-testid="pause-mainmenu-btn"
             onClick={onMainMenu}
-            className="mt-1 min-h-[42px] w-full rounded-xl border border-white/10 bg-white/5 px-5 py-2 text-sm font-bold text-slate-300 transition-all hover:bg-white/10 hover:text-white active:scale-95"
+            className="mt-0.5 min-h-[40px] w-full rounded-xl border border-white/10 bg-white/5 px-5 py-2 text-sm font-bold text-slate-300 transition-all hover:bg-white/10 hover:text-white active:scale-95 sm:mt-1 sm:min-h-[42px]"
           >
             الرئيسية
           </button>
@@ -161,7 +161,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       accent={isVictory ? 'emerald' : 'amber'}
     >
       <div
-        className={`carbon-panel racing-modal-enter relative w-full max-w-md overflow-hidden rounded-2xl border p-6 ${
+        className={`carbon-panel racing-modal-enter modal-scroll relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border p-4 sm:p-6 ${
           isVictory
             ? 'border-amber-400/55 shadow-[0_0_52px_rgba(245,158,11,0.28)]'
             : 'border-white/20'

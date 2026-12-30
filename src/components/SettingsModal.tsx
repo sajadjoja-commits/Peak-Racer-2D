@@ -54,7 +54,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       zIndexClass="z-50"
       accent="amber"
     >
-      <div className="carbon-panel racing-modal-enter relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-400/28">
+      <div className="carbon-panel racing-modal-enter relative flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-400/28">
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-amber-400 via-yellow-200 to-sky-400"
           aria-hidden="true"

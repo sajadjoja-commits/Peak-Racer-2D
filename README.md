@@ -2,6 +2,13 @@
 
 2.5D physics-based hill-climbing racing game built with React, TypeScript, Vite, and HTML5 Canvas — ready for both **Capacitor (offline Android APK/AAB)** and **PWABuilder (web-to-APK)**.
 
+## تحميل وتثبيت نسخة أندرويد (APK) من GitHub
+
+يمكنك تحميل أحدث ملف **APK** وتثبيته مباشرة على هاتفك الأندرويد من صفحة الإصدارات:
+
+- **[تحميل أحدث إصدار APK (GitHub Releases)](https://github.com/sajadjoja-commits/Peak-Racer-2D/releases/latest)**
+- لبناء نسخة جديدة تلقائياً: ادفع أي تحديث إلى `main` (أو أنشئ وسم مثل `v1.0.1`) عبر سير العمل [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).
+
 ---
 
 ## 1. Local Development & Web Production Build

@@ -107,10 +107,26 @@ function createInitialHud(save: SaveData): HudSnapshot {
 }
 
 export default function App() {
-  const [save, setSave] = useState<SaveData>(() => loadSaveData());
+  const [save, setSave] = useState<SaveData>(() => {
+    const loaded = loadSaveData();
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('preview') === 'victory') {
+        const biomeParam = params.get('biome') as BiomeId | null;
+        const vehicleParam = params.get('vehicle') as VehicleId | null;
+        return {
+          ...loaded,
+          selectedBiome: biomeParam && biomeParam in BIOMES ? biomeParam : loaded.selectedBiome,
+          selectedVehicle: vehicleParam && vehicleParam in VEHICLES ? vehicleParam : loaded.selectedVehicle,
+        };
+      }
+    }
+    return loaded;
+  });
   const [phase, setPhase] = useState<GamePhase>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+      if (params.get('preview') === 'victory') return 'victory_cutscene';
       if (params.get('autostart') === '1') return 'playing';
     }
     return 'title';
@@ -118,7 +134,13 @@ export default function App() {
   const [bootLoading, setBootLoading] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('autostart') === '1' || params.get('skipboot') === '1') return false;
+      if (
+        params.get('autostart') === '1' ||
+        params.get('skipboot') === '1' ||
+        params.get('preview') === 'victory'
+      ) {
+        return false;
+      }
     }
     return true;
   });
@@ -169,6 +191,7 @@ export default function App() {
   const bankedRunCoinsRef = useRef<number>(0);
   const bankedRunGemsRef = useRef<number>(0);
   const victoryCutsceneTimerRef = useRef<number>(0);
+  const victoryFireworkBeatRef = useRef<number>(0);
 
   const keyInputRef = useRef<InputState>({ gas: false, brake: false, nitro: false });
   const touchInputRef = useRef<InputState>({ gas: false, brake: false, nitro: false });
@@ -288,6 +311,7 @@ export default function App() {
     bankedRunCoinsRef.current = 0;
     bankedRunGemsRef.current = 0;
     victoryCutsceneTimerRef.current = 0;
+    victoryFireworkBeatRef.current = 0;
     stuntBannerRef.current = null;
     setHud(createInitialHud(currentSave));
   }, []);
@@ -401,6 +425,7 @@ export default function App() {
       }
       clearInputs();
       victoryCutsceneTimerRef.current = 0;
+      victoryFireworkBeatRef.current = 0;
       setGarageOpen(false);
       setShopOpen(false);
       setStagesOpen(false);
@@ -1245,16 +1270,34 @@ export default function App() {
       },
     };
 
-    const scheduleNext = (staticIdle: boolean) => {
+    const scheduleNext = (staticIdle: boolean, frameWorkMs = 0) => {
       if (disposed) return;
       if (staticIdle) {
         timerId = window.setTimeout(() => {
           rafId = window.requestAnimationFrame(tick);
         }, 140);
+      } else if (frameWorkMs > 16) {
+        // Yield briefly on slow software-rendered frames so input & UI stay responsive
+        timerId = window.setTimeout(() => {
+          rafId = window.requestAnimationFrame(tick);
+        }, 12);
       } else {
         rafId = window.requestAnimationFrame(tick);
       }
     };
+
+    const previewParams =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const isVictoryPreview = previewParams?.get('preview') === 'victory';
+    const previewFrozen = isVictoryPreview && previewParams?.get('freeze') === '1';
+    const previewProgressRaw = previewParams?.get('p');
+    const previewFixedProgress =
+      previewProgressRaw !== null && !Number.isNaN(Number(previewProgressRaw))
+        ? Math.max(0, Math.min(1, Number(previewProgressRaw)))
+        : null;
+    if (isVictoryPreview && previewFixedProgress !== null) {
+      victoryCutsceneTimerRef.current = previewFixedProgress * VICTORY_CUTSCENE_DURATION;
+    }
 
     const tick = (now: number) => {
       if (document.hidden) {
@@ -1262,6 +1305,7 @@ export default function App() {
         return;
       }
 
+      const frameStart = performance.now();
       const rawDt = Math.max(0.001, (now - lastTime) / 1000);
       lastTime = now;
       const dt = Math.min(rawDt, 0.05);
@@ -1274,7 +1318,8 @@ export default function App() {
         loadingActiveRef.current ||
         anyModalOpenRef.current ||
         currentPhase === 'paused' ||
-        currentPhase === 'gameover';
+        currentPhase === 'gameover' ||
+        (currentPhase === 'victory_cutscene' && previewFrozen);
 
       if (sim && renderer) {
         let renderedCutsceneFrame = false;
@@ -1288,23 +1333,43 @@ export default function App() {
           !anyModalOpenRef.current &&
           !loadingActiveRef.current
         ) {
-          needsStaticRender = true;
           sound?.silenceLoops();
-          victoryCutsceneTimerRef.current += dt;
-          const progress = Math.min(1, victoryCutsceneTimerRef.current / VICTORY_CUTSCENE_DURATION);
+          if (!previewFrozen) {
+            victoryCutsceneTimerRef.current += dt;
+            needsStaticRender = true;
+          }
+          const progress =
+            previewFrozen && previewFixedProgress !== null
+              ? previewFixedProgress
+              : Math.min(1, victoryCutsceneTimerRef.current / VICTORY_CUTSCENE_DURATION);
           const activeSettings = saveRef.current.settings;
-          renderVictoryCutscene(
-            ctx,
-            sim,
-            viewW,
-            viewH,
-            progress,
-            sim.elapsedTime + victoryCutsceneTimerRef.current,
-            activeSettings.graphicsQuality
-          );
+
+          // Subtle celebratory firework audio pops synced to visual bursts
+          if (!previewFrozen) {
+            const fireworkBeats = [0.16, 0.44, 0.72];
+            const nextBeat = victoryFireworkBeatRef.current;
+            if (nextBeat < fireworkBeats.length && progress >= fireworkBeats[nextBeat]) {
+              victoryFireworkBeatRef.current = nextBeat + 1;
+              sound?.playFireworkBurst();
+            }
+          }
+
+          if (!previewFrozen || needsStaticRender) {
+            renderVictoryCutscene(
+              ctx,
+              sim,
+              viewW,
+              viewH,
+              progress,
+              sim.elapsedTime + progress * VICTORY_CUTSCENE_DURATION,
+              activeSettings.graphicsQuality
+            );
+            if (previewFrozen) needsStaticRender = false;
+          }
           renderedCutsceneFrame = true;
 
-          if (victoryCutsceneTimerRef.current >= VICTORY_CUTSCENE_DURATION) {
+          if (!previewFrozen && victoryCutsceneTimerRef.current >= VICTORY_CUTSCENE_DURATION) {
+            victoryFireworkBeatRef.current = 0;
             finalizeGameOver('victory');
           }
         } else if (
@@ -1389,6 +1454,7 @@ export default function App() {
 
           if (result.finishedVictory) {
             victoryCutsceneTimerRef.current = 0;
+            victoryFireworkBeatRef.current = 0;
             clearInputs();
             sound?.silenceLoops();
             phaseRef.current = 'victory_cutscene';
@@ -1416,7 +1482,7 @@ export default function App() {
         }
       }
 
-      scheduleNext(isStaticModal);
+      scheduleNext(isStaticModal, performance.now() - frameStart);
     };
 
     rafId = window.requestAnimationFrame(tick);

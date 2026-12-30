@@ -5,7 +5,11 @@ export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) {
+  const isNativeCapacitor =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
+
+  if (isInstalled || isNativeCapacitor) {
     return null;
   }
 
@@ -19,11 +23,11 @@ export const PWAInstallButton: React.FC = () => {
         }}
         aria-label="تثبيت اللعبة"
         title="تثبيت اللعبة على الجهاز"
-        className="carbon-hud flex h-11 items-center gap-1.5 rounded-xl border border-emerald-400/45 px-2.5 text-emerald-300 transition-all hover:border-emerald-300 hover:text-emerald-200 active:scale-95 sm:px-3"
+        className="hud-glass flex h-8 items-center gap-1 rounded-xl border border-emerald-400/45 px-2 text-emerald-300 transition-all hover:border-emerald-300 hover:text-emerald-200 active:scale-95 sm:h-9 sm:px-2.5 lg:h-10"
       >
         <svg
           viewBox="0 0 24 24"
-          className="h-5 w-5 shrink-0"
+          className="h-4 w-4 shrink-0 sm:h-4.5 sm:w-4.5"
           fill="none"
           stroke="currentColor"
           strokeWidth="2.1"
@@ -35,7 +39,7 @@ export const PWAInstallButton: React.FC = () => {
             d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 10l5 5 5-5M12 15V3"
           />
         </svg>
-        <span className="hidden text-xs font-extrabold text-white md:inline">تثبيت</span>
+        <span className="hidden text-[11px] font-extrabold text-white md:inline">تثبيت</span>
       </button>
     );
   }
@@ -49,11 +53,11 @@ export const PWAInstallButton: React.FC = () => {
           onClick={() => setShowIOSGuide(true)}
           aria-label="تثبيت اللعبة على آيفون"
           title="تثبيت اللعبة على الشاشة الرئيسية"
-          className="carbon-hud flex h-11 items-center gap-1.5 rounded-xl border border-sky-400/40 px-2.5 text-sky-300 transition-all hover:border-sky-300 hover:text-sky-200 active:scale-95 sm:px-3"
+          className="hud-glass flex h-8 items-center gap-1 rounded-xl border border-sky-400/40 px-2 text-sky-300 transition-all hover:border-sky-300 hover:text-sky-200 active:scale-95 sm:h-9 sm:px-2.5 lg:h-10"
         >
           <svg
             viewBox="0 0 24 24"
-            className="h-5 w-5 shrink-0"
+            className="h-4 w-4 shrink-0 sm:h-4.5 sm:w-4.5"
             fill="none"
             stroke="currentColor"
             strokeWidth="2.1"
@@ -65,7 +69,7 @@ export const PWAInstallButton: React.FC = () => {
               d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 10l5 5 5-5M12 15V3"
             />
           </svg>
-          <span className="hidden text-xs font-extrabold text-white md:inline">تثبيت</span>
+          <span className="hidden text-[11px] font-extrabold text-white md:inline">تثبيت</span>
         </button>
 
         {showIOSGuide && (

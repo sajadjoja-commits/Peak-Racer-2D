@@ -1043,7 +1043,8 @@ export default function App() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx =
+      canvas.getContext('2d', { alpha: false, desynchronized: true }) ?? canvas.getContext('2d');
     if (!ctx) return;
 
     rendererRef.current = new GameRenderer();
@@ -1058,7 +1059,17 @@ export default function App() {
 
     const resizeCanvas = () => {
       const q = saveRef.current.settings.graphicsQuality;
-      const dprCap = q === 'low' ? 1 : q === 'medium' ? 1.35 : 2;
+      const isCompactMobile = window.innerHeight <= 540 || navigator.maxTouchPoints > 0;
+      const dprCap =
+        q === 'low'
+          ? 1
+          : q === 'medium'
+            ? isCompactMobile
+              ? 1.2
+              : 1.35
+            : isCompactMobile
+              ? 1.5
+              : 2;
       const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
       viewW = window.innerWidth;
       viewH = window.innerHeight;
@@ -1067,11 +1078,8 @@ export default function App() {
       canvas.style.width = `${viewW}px`;
       canvas.style.height = `${viewH}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      needsStaticRender = true;
     };
-
-    resizeCanvasRef.current = resizeCanvas;
-    resizeCanvas();
-    window.addEventListener('resize', resizeCanvas);
 
     let rafId = 0;
     let timerId = 0;
@@ -1080,23 +1088,132 @@ export default function App() {
     let hudSyncAccum = 0;
     let needsStaticRender = true;
 
-    const scheduleNext = (frameWorkMs: number, staticIdle: boolean) => {
+    resizeCanvasRef.current = resizeCanvas;
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('orientationchange', resizeCanvas);
+    window.visualViewport?.addEventListener('resize', resizeCanvas);
+
+    // Auto-pause & silence engine loops when app moves to background (Android / mobile Web)
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        soundRef.current?.silenceLoops();
+        keyInputRef.current = { gas: false, brake: false, nitro: false };
+        touchInputRef.current = { gas: false, brake: false, nitro: false };
+        setActiveInput({ gas: false, brake: false, nitro: false });
+        if (phaseRef.current === 'playing' && !anyModalOpenRef.current && !loadingActiveRef.current) {
+          phaseRef.current = 'paused';
+          setPhase('paused');
+        }
+      } else {
+        lastTime = performance.now();
+        needsStaticRender = true;
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    // Hoisted reusable input & physics callbacks (zero per-frame closure allocations)
+    const combinedInput: InputState = { gas: false, brake: false, nitro: false };
+    const physicsCallbacks = {
+      onCoinPickup: (_val: number, _x: number, _y: number, streak: number) => {
+        soundRef.current?.playCoin(streak);
+      },
+      onGemPickup: () => {
+        soundRef.current?.playGem();
+        stuntBannerRef.current = {
+          label: 'جوهرة نادرة!',
+          bonus: '+1 جوهرة',
+          id: stuntIdRef.current++,
+          timer: 1.4,
+        };
+      },
+      onFuelPickup: () => {
+        soundRef.current?.playFuel();
+      },
+      onCheckpointPassed: (bonusSeconds: number, index: number) => {
+        soundRef.current?.playCheckpoint();
+        stuntBannerRef.current = {
+          label: `بوابة التوقيت ${index}`,
+          bonus: `+${bonusSeconds} ثوانٍ!`,
+          id: stuntIdRef.current++,
+          timer: 1.5,
+        };
+      },
+      onHardLanding: (intensity: number) => {
+        soundRef.current?.playThud(intensity);
+      },
+      onStuntLanded: (events: { label: string; bonusCoins: number }[]) => {
+        soundRef.current?.playCelebration();
+        const combinedLabel = events.map((e) => e.label).join(' + ');
+        const bonusTotal = events.reduce((acc, e) => acc + e.bonusCoins, 0);
+        stuntBannerRef.current = {
+          label: combinedLabel,
+          bonus: `+${bonusTotal} عملة`,
+          id: stuntIdRef.current++,
+          timer: 1.55,
+        };
+      },
+      onNewBestPassed: () => {
+        soundRef.current?.playCelebration();
+        stuntBannerRef.current = {
+          label: 'رقم قياسي جديد!',
+          bonus: 'تجاوزت أفضل مسافة',
+          id: stuntIdRef.current++,
+          timer: 1.65,
+        };
+      },
+      onStageVictory: () => {
+        soundRef.current?.playStageVictory();
+        stuntBannerRef.current = {
+          label: 'اكتملت المرحلة!',
+          bonus: 'عبور خط النهاية',
+          id: stuntIdRef.current++,
+          timer: 2.0,
+        };
+      },
+      onPerkTriggered: (perkId: string, label: string, sublabel: string) => {
+        if (perkId === 'gold_rollcage') {
+          soundRef.current?.playRevive();
+        } else {
+          soundRef.current?.playCheckpoint();
+        }
+        stuntBannerRef.current = {
+          label,
+          bonus: sublabel,
+          id: stuntIdRef.current++,
+          timer: 1.5,
+        };
+      },
+      onCrash: () => {
+        soundRef.current?.playCrash();
+        phaseRef.current = 'crashing';
+        setPhase('crashing');
+      },
+      onOutOfFuel: () => {
+        soundRef.current?.silenceLoops();
+      },
+      onTimeExpired: () => {
+        soundRef.current?.silenceLoops();
+      },
+    };
+
+    const scheduleNext = (staticIdle: boolean) => {
       if (disposed) return;
       if (staticIdle) {
         timerId = window.setTimeout(() => {
           rafId = window.requestAnimationFrame(tick);
-        }, 120);
-      } else if (frameWorkMs > 12) {
-        timerId = window.setTimeout(() => {
-          rafId = window.requestAnimationFrame(tick);
-        }, 12);
+        }, 140);
       } else {
         rafId = window.requestAnimationFrame(tick);
       }
     };
 
     const tick = (now: number) => {
-      const workStart = performance.now();
+      if (document.hidden) {
+        scheduleNext(true);
+        return;
+      }
+
       const rawDt = Math.max(0.001, (now - lastTime) / 1000);
       lastTime = now;
       const dt = Math.min(rawDt, 0.05);
@@ -1122,94 +1239,11 @@ export default function App() {
           !loadingActiveRef.current
         ) {
           needsStaticRender = true;
-          const combined: InputState = {
-            gas: keyInputRef.current.gas || touchInputRef.current.gas,
-            brake: keyInputRef.current.brake || touchInputRef.current.brake,
-            nitro: keyInputRef.current.nitro || touchInputRef.current.nitro,
-          };
+          combinedInput.gas = keyInputRef.current.gas || touchInputRef.current.gas;
+          combinedInput.brake = keyInputRef.current.brake || touchInputRef.current.brake;
+          combinedInput.nitro = keyInputRef.current.nitro || touchInputRef.current.nitro;
 
-          const result = sim.step(dt, combined, {
-            onCoinPickup: (_val, _x, _y, streak) => {
-              sound?.playCoin(streak);
-            },
-            onGemPickup: () => {
-              sound?.playGem();
-              stuntBannerRef.current = {
-                label: 'جوهرة نادرة!',
-                bonus: '+1 جوهرة',
-                id: stuntIdRef.current++,
-                timer: 1.4,
-              };
-            },
-            onFuelPickup: () => {
-              sound?.playFuel();
-            },
-            onCheckpointPassed: (bonusSeconds, index) => {
-              sound?.playCheckpoint();
-              stuntBannerRef.current = {
-                label: `بوابة التوقيت ${index}`,
-                bonus: `+${bonusSeconds} ثوانٍ!`,
-                id: stuntIdRef.current++,
-                timer: 1.5,
-              };
-            },
-            onHardLanding: (intensity) => {
-              sound?.playThud(intensity);
-            },
-            onStuntLanded: (events) => {
-              sound?.playCelebration();
-              const combinedLabel = events.map((e) => e.label).join(' + ');
-              const bonusTotal = events.reduce((acc, e) => acc + e.bonusCoins, 0);
-              stuntBannerRef.current = {
-                label: combinedLabel,
-                bonus: `+${bonusTotal} عملة`,
-                id: stuntIdRef.current++,
-                timer: 1.55,
-              };
-            },
-            onNewBestPassed: () => {
-              sound?.playCelebration();
-              stuntBannerRef.current = {
-                label: 'رقم قياسي جديد!',
-                bonus: 'تجاوزت أفضل مسافة',
-                id: stuntIdRef.current++,
-                timer: 1.65,
-              };
-            },
-            onStageVictory: () => {
-              sound?.playStageVictory();
-              stuntBannerRef.current = {
-                label: 'اكتملت المرحلة!',
-                bonus: 'عبور خط النهاية',
-                id: stuntIdRef.current++,
-                timer: 2.0,
-              };
-            },
-            onPerkTriggered: (perkId, label, sublabel) => {
-              if (perkId === 'gold_rollcage') {
-                sound?.playRevive();
-              } else {
-                sound?.playCheckpoint();
-              }
-              stuntBannerRef.current = {
-                label,
-                bonus: sublabel,
-                id: stuntIdRef.current++,
-                timer: 1.5,
-              };
-            },
-            onCrash: () => {
-              sound?.playCrash();
-              phaseRef.current = 'crashing';
-              setPhase('crashing');
-            },
-            onOutOfFuel: () => {
-              sound?.silenceLoops();
-            },
-            onTimeExpired: () => {
-              sound?.silenceLoops();
-            },
-          });
+          const result = sim.step(dt, combinedInput, physicsCallbacks);
 
           sound?.updateEngine(
             sim.body.rpm,
@@ -1228,9 +1262,9 @@ export default function App() {
             }
           }
 
-          // Throttled HUD state sync (~16 Hz so React never bottlenecks 60 Hz Canvas)
+          // Throttled HUD state sync (~13 Hz so React stays completely off the 60 FPS critical path)
           hudSyncAccum += dt;
-          if (hudSyncAccum >= 0.06) {
+          if (hudSyncAccum >= 0.075) {
             hudSyncAccum = 0;
             const fuelRatio = sim.maxFuel > 0 ? sim.fuel / sim.maxFuel : 0;
             const curSave = saveRef.current;
@@ -1303,8 +1337,7 @@ export default function App() {
         }
       }
 
-      const workMs = performance.now() - workStart;
-      scheduleNext(workMs, isStaticModal);
+      scheduleNext(isStaticModal);
     };
 
     rafId = window.requestAnimationFrame(tick);
@@ -1314,6 +1347,9 @@ export default function App() {
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
       window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('orientationchange', resizeCanvas);
+      window.visualViewport?.removeEventListener('resize', resizeCanvas);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       soundRef.current?.dispose();
     };
   }, [buildSimulation, finalizeGameOver]);
@@ -1321,7 +1357,7 @@ export default function App() {
   return (
     <main
       onContextMenu={(e) => e.preventDefault()}
-      className="relative h-screen w-screen select-none overflow-hidden bg-[#0b1117] touch-none"
+      className="relative h-dvh w-screen select-none overflow-hidden bg-[#0b1117] touch-none"
     >
       {/* Isolated Full-Viewport HTML5 Canvas */}
       <canvas

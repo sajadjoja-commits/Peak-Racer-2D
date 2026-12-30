@@ -33,10 +33,57 @@ export type GraphicsQuality = 'high' | 'medium' | 'low';
 
 export type ControlSize = 'standard' | 'large';
 
+export type VehicleSkinId =
+  | 'stock'
+  | 'crimson_drift'
+  | 'cobalt_turbo'
+  | 'midnight_neon'
+  | 'desert_camo'
+  | 'royal_gold'
+  | 'tokyo_cyber';
+
+export interface VehicleSkinConfig {
+  id: VehicleSkinId;
+  name: string;
+  decalLabel: string;
+  primaryColor: string | null;
+  secondaryColor: string | null;
+  accentColor: string | null;
+  stripeStyle: 'none' | 'racing_stripe' | 'cyber_bolt' | 'camo_band' | 'gold_trim';
+  costCoins: number;
+  costGems: number;
+}
+
+export type DailyMissionKind =
+  | 'flips'
+  | 'coins'
+  | 'distance'
+  | 'fuel_cans'
+  | 'baghdad_coins'
+  | 'stage_clear';
+
+export interface DailyMissionConfig {
+  id: string;
+  kind: DailyMissionKind;
+  title: string;
+  target: number;
+  rewardCoins: number;
+  rewardGems: number;
+  accentColor: string;
+}
+
+export interface DailyMissionState {
+  dateKey: string;
+  progress: Record<string, number>;
+  claimedIds: string[];
+}
+
 export interface GameSettings {
   sfxVolume: number; // 0..1
+  musicVolume: number; // 0..1
   graphicsQuality: GraphicsQuality;
   screenShake: boolean;
+  hapticsEnabled: boolean;
   controlSize: ControlSize;
   defaultCamera: CameraViewMode;
 }
@@ -178,12 +225,15 @@ export interface SaveData {
   completedBiomes: BiomeId[];
   selectedVehicle: VehicleId;
   unlockedVehicles: VehicleId[];
+  unlockedSkins: VehicleSkinId[];
+  equippedSkins: Record<VehicleId, VehicleSkinId>;
   upgrades: Record<VehicleId, UpgradeLevels>;
   equippedGadget: GadgetId;
   unlockedGadgets: GadgetId[];
   gadgetLevels: Record<GadgetId, number>;
   lastDailyClaimDate: string | null;
   dailyStreak: number;
+  dailyMissions: DailyMissionState;
   claimedMilestones: string[];
   removeAdsOwned: boolean;
   muted: boolean;

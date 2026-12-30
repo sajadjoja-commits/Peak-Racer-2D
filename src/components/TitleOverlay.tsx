@@ -4,6 +4,7 @@ import {
   BIOMES,
   canClaimDailyReward,
   computePlayerLevel,
+  countClaimableDailyMissions,
   GAME_MODE_ORDER,
   GAME_MODES,
   isMilestoneUnlocked,
@@ -25,7 +26,7 @@ interface TitleOverlayProps {
   onSelectMode: (mode: GameMode) => void;
   onOpenStages: () => void;
   onOpenGarage: () => void;
-  onOpenRewards: (tab: 'daily' | 'achievements') => void;
+  onOpenRewards: (tab: 'missions' | 'daily' | 'achievements') => void;
   onOpenSettings: () => void;
   onToggleMute: () => void;
 }
@@ -50,6 +51,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
     const activeMode = GAME_MODES[save.selectedMode];
     const playerLevel = computePlayerLevel(save);
     const dailyReady = canClaimDailyReward(save);
+    const claimableMissions = countClaimableDailyMissions(save);
+    const dailyAndMissionBadge = (dailyReady ? 1 : 0) + claimableMissions;
     const claimableMilestones = MILESTONES.filter(
       (m) => !save.claimedMilestones.includes(m.id) && isMilestoneUnlocked(save, m)
     ).length;
@@ -196,9 +199,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
             <button
               type="button"
               data-testid="open-rewards-btn"
-              onClick={() => onOpenRewards('daily')}
-              aria-label="المكافأة اليومية"
-              title="المكافأة اليومية"
+              onClick={() => onOpenRewards(claimableMissions > 0 || !dailyReady ? 'missions' : 'daily')}
+              aria-label="المهام والمكافآت"
+              title="المهام اليومية والمكافآت"
               className="hud-glass relative flex h-8 items-center gap-1 rounded-xl border border-amber-400/35 px-2 text-amber-300 transition-all hover:border-amber-300 active:scale-95 sm:h-9 sm:px-2.5 lg:h-10"
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 sm:h-4.5 sm:w-4.5" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
@@ -207,10 +210,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                 <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
                 <path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5" />
               </svg>
-              <span className="hidden text-[11px] font-extrabold text-white lg:inline">المكافأة</span>
-              {dailyReady && (
+              <span className="hidden text-[11px] font-extrabold text-white lg:inline">المهام</span>
+              {dailyAndMissionBadge > 0 && (
                 <span className="absolute -left-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono-num text-[9px] font-black text-slate-950 shadow">
-                  1
+                  {dailyAndMissionBadge}
                 </span>
               )}
             </button>

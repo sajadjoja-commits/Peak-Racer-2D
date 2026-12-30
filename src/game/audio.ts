@@ -3,6 +3,7 @@ import type { VehicleId } from './types';
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineSubOsc: OscillatorNode | null = null;
@@ -18,20 +19,29 @@ export class SoundEngine {
   private windNoiseSrc: AudioBufferSourceNode | null = null;
   private muted: boolean;
   private volume: number;
+  private musicVolume: number;
   private initialized = false;
   private engineRunning = false;
+  private musicWanted = false;
+  private musicTimerId: number | null = null;
+  private musicStep = 0;
   private lastGear = 1;
   private lastThrottle = 0;
   private lastRpm = 0;
   private lastBovTime = 0;
 
-  constructor(initialMuted = false, initialVolume = 0.85) {
+  constructor(initialMuted = false, initialVolume = 0.85, initialMusicVolume = 0.45) {
     this.muted = initialMuted;
     this.volume = Math.max(0, Math.min(1, initialVolume));
+    this.musicVolume = Math.max(0, Math.min(1, initialMusicVolume));
   }
 
   private getEffectiveGain(): number {
     return this.muted ? 0 : 0.84 * this.volume;
+  }
+
+  private getEffectiveMusicGain(): number {
+    return this.muted ? 0 : 0.24 * this.musicVolume;
   }
 
   setMuted(muted: boolean): void {
@@ -39,12 +49,22 @@ export class SoundEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.getEffectiveGain(), this.ctx.currentTime, 0.03);
     }
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(this.getEffectiveMusicGain(), this.ctx.currentTime, 0.04);
+    }
   }
 
   setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.getEffectiveGain(), this.ctx.currentTime, 0.03);
+    }
+  }
+
+  setMusicVolume(volume: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, volume));
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(this.getEffectiveMusicGain(), this.ctx.currentTime, 0.04);
     }
   }
 
@@ -65,8 +85,16 @@ export class SoundEngine {
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = this.getEffectiveGain();
         this.masterGain.connect(this.ctx.destination);
+
+        this.musicGain = this.ctx.createGain();
+        this.musicGain.gain.value = this.getEffectiveMusicGain();
+        this.musicGain.connect(this.ctx.destination);
+
         this.setupContinuousLoops();
         this.initialized = true;
+        if (this.musicWanted) {
+          this.startMusicLoop();
+        }
       } catch {
         return;
       }
@@ -708,7 +736,127 @@ export class SoundEngine {
     });
   }
 
+  setMusicActive(active: boolean): void {
+    this.musicWanted = active;
+    if (!active) {
+      this.stopMusicLoop();
+      return;
+    }
+    if (this.initialized && this.ctx) {
+      this.startMusicLoop();
+    }
+  }
+
+  private startMusicLoop(): void {
+    if (typeof window === 'undefined') return;
+    if (this.musicTimerId !== null) return;
+    // 132 BPM 8th-note groove (~227 ms per step)
+    const stepMs = 227;
+    this.triggerMusicStep();
+    this.musicTimerId = window.setInterval(() => {
+      this.triggerMusicStep();
+    }, stepMs);
+  }
+
+  private stopMusicLoop(): void {
+    if (typeof window !== 'undefined' && this.musicTimerId !== null) {
+      window.clearInterval(this.musicTimerId);
+    }
+    this.musicTimerId = null;
+  }
+
+  private triggerMusicStep(): void {
+    if (!this.ctx || !this.musicGain || this.muted || this.musicVolume <= 0.01) return;
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime + 0.01;
+    const step = this.musicStep % 32;
+    this.musicStep += 1;
+
+    // 4-bar energetic D minor -> Bb -> C -> A7 motorsport chord progression
+    const bar = Math.floor(step / 8);
+    const beatInBar = step % 8;
+    const bassRoots = [73.42, 58.27, 65.41, 55.0]; // D2, Bb1, C2, A1
+    const bassFreq = bassRoots[bar] * (beatInBar % 2 === 1 ? 2 : 1);
+
+    // Driving octave synth bass on every 8th note
+    const bassOsc = this.ctx.createOscillator();
+    const bassFilter = this.ctx.createBiquadFilter();
+    const bassEnv = this.ctx.createGain();
+    bassOsc.type = 'sawtooth';
+    bassOsc.frequency.setValueAtTime(bassFreq, now);
+    bassFilter.type = 'lowpass';
+    bassFilter.frequency.setValueAtTime(520, now);
+    bassFilter.frequency.exponentialRampToValueAtTime(160, now + 0.17);
+    bassEnv.gain.setValueAtTime(0.32, now);
+    bassEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    bassOsc.connect(bassFilter);
+    bassFilter.connect(bassEnv);
+    bassEnv.connect(this.musicGain);
+    bassOsc.start(now);
+    bassOsc.stop(now + 0.2);
+
+    // Punchy four-on-the-floor racing kick on steps 0, 2, 4, 6
+    if (beatInBar % 2 === 0) {
+      const kick = this.ctx.createOscillator();
+      const kickEnv = this.ctx.createGain();
+      kick.type = 'sine';
+      kick.frequency.setValueAtTime(132, now);
+      kick.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+      kickEnv.gain.setValueAtTime(0.45, now);
+      kickEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      kick.connect(kickEnv);
+      kickEnv.connect(this.musicGain);
+      kick.start(now);
+      kick.stop(now + 0.14);
+    }
+
+    // Crisp offbeat hi-hat pulse
+    if (beatInBar % 2 === 1) {
+      const hat = this.ctx.createOscillator();
+      const hatFilter = this.ctx.createBiquadFilter();
+      const hatEnv = this.ctx.createGain();
+      hat.type = 'square';
+      hat.frequency.setValueAtTime(6200, now);
+      hatFilter.type = 'highpass';
+      hatFilter.frequency.setValueAtTime(5000, now);
+      hatEnv.gain.setValueAtTime(0.06, now);
+      hatEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      hat.connect(hatFilter);
+      hatFilter.connect(hatEnv);
+      hatEnv.connect(this.musicGain);
+      hat.start(now);
+      hat.stop(now + 0.05);
+    }
+
+    // Anime/arcade lead arpeggio hook (sparse, catchy, never fatiguing)
+    const leadPattern: (number | null)[] = [
+      587.33, null, 698.46, 880.0, 783.99, null, 698.46, 659.25, // Bar 1 (Dm)
+      587.33, null, 466.16, 587.33, 698.46, null, 587.33, null, // Bar 2 (Bb)
+      523.25, null, 659.25, 783.99, 659.25, null, 587.33, 523.25, // Bar 3 (C)
+      440.0, null, 554.37, 659.25, 880.0, null, 783.99, 659.25, // Bar 4 (A)
+    ];
+    const leadFreq = leadPattern[step];
+    if (leadFreq) {
+      const lead = this.ctx.createOscillator();
+      const leadFilter = this.ctx.createBiquadFilter();
+      const leadEnv = this.ctx.createGain();
+      lead.type = 'triangle';
+      lead.frequency.setValueAtTime(leadFreq, now);
+      leadFilter.type = 'lowpass';
+      leadFilter.frequency.setValueAtTime(2200, now);
+      leadEnv.gain.setValueAtTime(0.18, now);
+      leadEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      lead.connect(leadFilter);
+      leadFilter.connect(leadEnv);
+      leadEnv.connect(this.musicGain);
+      lead.start(now);
+      lead.stop(now + 0.19);
+    }
+  }
+
   dispose(): void {
+    this.stopMusicLoop();
     try {
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();

@@ -274,7 +274,11 @@ export class CockpitRenderer {
     dt: number,
     options?: RenderOptions
   ): void {
-    this.ensureProceduralTextures(ctx);
+    const isMobileCanvas = width <= 960 || height <= 540;
+    const highQuality = !isMobileCanvas && options?.graphicsQuality !== 'low';
+    if (highQuality) {
+      this.ensureProceduralTextures(ctx);
+    }
 
     const biome = BIOMES[sim.terrain.biomeId];
     const grade = getStageGrade(biome);
@@ -283,7 +287,6 @@ export class CockpitRenderer {
     const body = sim.body;
     const t = sim.elapsedTime;
     const isPortrait = height > width * 1.05;
-    const highQuality = options?.graphicsQuality !== 'low';
 
     const clampedDt = Math.min(dt, 0.05);
     const pitchBlend = dt > 0 ? 1 - Math.exp(-clampedDt * 13) : 1;
@@ -338,8 +341,9 @@ export class CockpitRenderer {
     // 1. Atmospheric Sky, Sun Corona, Volumetric God-Rays, Painterly Clouds & Layered Mountains / Skylines
     this.drawSkyAndAtmosphere(ctx, biome, grade, width, height, horizonY, body.x, t, highQuality);
 
-    // 2. Rich Layered Pseudo-3D Road with Raised Side Banks, Procedural Grain, Tire Tracks, Reflective Sheen & Guard Posts
-    const slices = this.buildRoadSlices(sim, eyeWorldY, focalLength, width, horizonY);
+    // 2. Rich Layered Pseudo-3D Road (adaptive slice count: 22 on mobile for rock-solid 60 FPS)
+    const sliceCount = isMobileCanvas ? 22 : options?.graphicsQuality === 'low' ? 20 : 32;
+    const slices = this.buildRoadSlices(sim, eyeWorldY, focalLength, width, horizonY, sliceCount);
     this.drawPseudo3DRoad(
       ctx,
       biome,
@@ -767,10 +771,11 @@ export class CockpitRenderer {
     eyeWorldY: number,
     focalLength: number,
     width: number,
-    horizonY: number
+    horizonY: number,
+    sliceCount = 26
   ): RoadSlice[] {
     const slices: RoadSlice[] = [];
-    const COUNT = 52;
+    const COUNT = Math.max(12, sliceCount);
     const minDz = 20;
     const maxDz = 1440;
 
@@ -1146,25 +1151,20 @@ export class CockpitRenderer {
         : '254, 243, 199';
 
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    // Soft feathered elliptical road illumination pools (zero hard trapezoid edges!)
+    // Soft elliptical road illumination pools (source-over for zero Android WebView blend stalls)
     for (const side of [-1, 1] as const) {
       const poolX = centerX + side * width * 0.09;
       const poolY = (hoodBaseY + targetY) * 0.54;
-      const rx = width * 0.2;
-      const ry = Math.max(60, (hoodBaseY - targetY) * 0.78);
-      ctx.save();
-      ctx.translate(poolX, poolY);
-      ctx.scale(1, ry / rx);
-      const radGrad = ctx.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
-      radGrad.addColorStop(0, `rgba(${beamColor}, ${(strength * 0.24).toFixed(3)})`);
-      radGrad.addColorStop(0.5, `rgba(${beamColor}, ${(strength * 0.09).toFixed(3)})`);
-      radGrad.addColorStop(1, `rgba(${beamColor}, 0)`);
-      ctx.fillStyle = radGrad;
+      const rx = Math.max(24, width * 0.2);
+      const ry = Math.max(48, (hoodBaseY - targetY) * 0.78);
+      ctx.fillStyle = `rgba(${beamColor}, ${(strength * 0.14).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.ellipse(poolX, poolY, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
+      ctx.fillStyle = `rgba(${beamColor}, ${(strength * 0.12).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(poolX, poolY, rx * 0.52, ry * 0.56, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -1261,14 +1261,15 @@ export class CockpitRenderer {
             ctx.stroke();
             const lx = -side * 28 * sc;
             const ly = -h;
-            // Emissive streetlamp bloom halo
-            const lampGlow = ctx.createRadialGradient(lx, ly + 4 * sc, 2, lx, ly + 4 * sc, 36 * sc);
-            lampGlow.addColorStop(0, 'rgba(254, 249, 195, 0.72)');
-            lampGlow.addColorStop(0.45, 'rgba(250, 204, 21, 0.24)');
-            lampGlow.addColorStop(1, 'rgba(250, 204, 21, 0)');
-            ctx.fillStyle = lampGlow;
+            // Fast emissive streetlamp bloom halo (no per-object gradient allocation)
+            const outerR = Math.max(4, 34 * sc);
+            ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
             ctx.beginPath();
-            ctx.arc(lx, ly + 4 * sc, 36 * sc, 0, Math.PI * 2);
+            ctx.arc(lx, ly + 4 * sc, outerR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(254, 249, 195, 0.56)';
+            ctx.beginPath();
+            ctx.arc(lx, ly + 4 * sc, outerR * 0.45, 0, Math.PI * 2);
             ctx.fill();
             ctx.fillStyle = '#FEF9C3';
             ctx.fillRect(lx - 8 * sc, ly - 3 * sc, 16 * sc, 6 * sc);
@@ -1391,15 +1392,11 @@ export class CockpitRenderer {
             ctx.fill();
           }
 
-          // Emissive golden bloom halo
-          if (highQuality && r >= 5) {
-            const bloom = ctx.createRadialGradient(sx, cy, r * 0.2, sx, cy, r * 1.9);
-            bloom.addColorStop(0, 'rgba(254, 240, 138, 0.55)');
-            bloom.addColorStop(0.5, 'rgba(245, 158, 11, 0.18)');
-            bloom.addColorStop(1, 'rgba(245, 158, 11, 0)');
-            ctx.fillStyle = bloom;
+          // Fast emissive golden halo (zero per-coin CanvasGradient allocation)
+          if (r >= 5) {
+            ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
             ctx.beginPath();
-            ctx.arc(sx, cy, r * 1.9, 0, Math.PI * 2);
+            ctx.arc(sx, cy, r * 1.55, 0, Math.PI * 2);
             ctx.fill();
           }
 
@@ -1421,11 +1418,7 @@ export class CockpitRenderer {
           ctx.fill();
 
           // Coin front metallic face
-          const faceGrad = ctx.createLinearGradient(-r * spinWidth, -r, r * spinWidth, r);
-          faceGrad.addColorStop(0, '#FEF08A');
-          faceGrad.addColorStop(0.5, '#FACC15');
-          faceGrad.addColorStop(1, '#CA8A04');
-          ctx.fillStyle = faceGrad;
+          ctx.fillStyle = '#FACC15';
           ctx.strokeStyle = '#78350F';
           ctx.lineWidth = Math.max(1, r * 0.1);
           ctx.beginPath();
@@ -1465,7 +1458,7 @@ export class CockpitRenderer {
       });
     }
 
-    // 3. Rare Gems with Cyan Emissive Bloom
+    // 3. Rare Gems with Cyan Emissive Halo
     for (let i = 0; i < sim.terrain.gems.length; i++) {
       const g = sim.terrain.gems[i];
       if (g.collected) continue;
@@ -1484,14 +1477,14 @@ export class CockpitRenderer {
           ctx.save();
           ctx.translate(sx, cy);
 
-          // Emissive cyan radial bloom
-          const gemGlow = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 2.2);
-          gemGlow.addColorStop(0, 'rgba(103, 232, 249, 0.72)');
-          gemGlow.addColorStop(0.5, 'rgba(6, 182, 212, 0.24)');
-          gemGlow.addColorStop(1, 'rgba(6, 182, 212, 0)');
-          ctx.fillStyle = gemGlow;
+          // Fast emissive cyan double halo
+          ctx.fillStyle = 'rgba(6, 182, 212, 0.22)';
           ctx.beginPath();
-          ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+          ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(103, 232, 249, 0.32)';
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 1.25, 0, Math.PI * 2);
           ctx.fill();
 
           ctx.fillStyle = '#06B6D4';
@@ -1536,14 +1529,14 @@ export class CockpitRenderer {
           ctx.save();
           ctx.translate(centerX, proj.screenY + Math.sin(time * 3.5 + f.bobPhase) * 3);
 
-          // Pulsing red emissive beacon halo so fuel is unmistakable through fog/snow
-          const fuelBloom = ctx.createRadialGradient(0, 0, sz * 0.2, 0, 0, sz * 1.9 * pulse);
-          fuelBloom.addColorStop(0, `rgba(248, 113, 113, ${(0.55 * pulse).toFixed(2)})`);
-          fuelBloom.addColorStop(0.55, `rgba(239, 68, 68, ${(0.22 * pulse).toFixed(2)})`);
-          fuelBloom.addColorStop(1, 'rgba(239, 68, 68, 0)');
-          ctx.fillStyle = fuelBloom;
+          // Fast pulsing red beacon halo
+          ctx.fillStyle = `rgba(239, 68, 68, ${(0.24 * pulse).toFixed(2)})`;
           ctx.beginPath();
-          ctx.arc(0, 0, sz * 1.9 * pulse, 0, Math.PI * 2);
+          ctx.arc(0, 0, sz * 1.7 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(248, 113, 113, ${(0.32 * pulse).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, sz * 1.15 * pulse, 0, Math.PI * 2);
           ctx.fill();
 
           // Canister spout & handle
@@ -1925,16 +1918,12 @@ export class CockpitRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Clip hood interior for dynamic ambient sky reflections, power-bulge creases & racing stripe
-    ctx.save();
-    ctx.clip();
-
-    // Twin sculpted hood power-bulge ridges
+    // Twin sculpted hood power-bulge ridges (drawn cleanly within hood bounds without ctx.clip GPU flush)
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
     ctx.lineWidth = 2.2;
     for (const side of [-1, 1] as const) {
       ctx.beginPath();
-      ctx.moveTo(centerX + side * halfWTop * 0.44, hoodTopY - 6);
+      ctx.moveTo(centerX + side * halfWTop * 0.44, hoodTopY - 4);
       ctx.lineTo(centerX + side * halfWBot * 0.48, hoodBotY);
       ctx.stroke();
     }
@@ -1943,29 +1932,12 @@ export class CockpitRenderer {
     ctx.fillStyle = vehicle.accentColor;
     ctx.globalAlpha = 0.78;
     ctx.beginPath();
-    ctx.moveTo(centerX - halfWTop * 0.14, hoodTopY - 16);
-    ctx.lineTo(centerX + halfWTop * 0.14, hoodTopY - 16);
+    ctx.moveTo(centerX - halfWTop * 0.14, hoodTopY - 8);
+    ctx.lineTo(centerX + halfWTop * 0.14, hoodTopY - 8);
     ctx.lineTo(centerX + halfWBot * 0.16, hoodBotY);
     ctx.lineTo(centerX - halfWBot * 0.16, hoodBotY);
     ctx.closePath();
     ctx.fill();
-    ctx.globalAlpha = 1;
-
-    // Glossy ambient sky / sunset reflection ribbon gliding across hood curve
-    const reflShift = Math.sin(pitch) * 34;
-    const skyRefl = ctx.createLinearGradient(
-      centerX - halfWTop,
-      hoodTopY - 14 + reflShift * 0.4,
-      centerX + halfWTop,
-      hoodTopY + 34 + reflShift * 0.4
-    );
-    skyRefl.addColorStop(0, 'rgba(255,255,255,0)');
-    skyRefl.addColorStop(0.35, biome.sunGlow);
-    skyRefl.addColorStop(0.55, 'rgba(255,255,255,0.34)');
-    skyRefl.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.globalAlpha = 0.45;
-    ctx.fillStyle = skyRefl;
-    ctx.fillRect(centerX - halfWBot, hoodTopY - 20, halfWBot * 2, 46);
     ctx.globalAlpha = 1;
 
     // Subtle dark twin air intake hood vents
@@ -1982,7 +1954,6 @@ export class CockpitRenderer {
       ctx.fill();
     }
 
-    ctx.restore();
     ctx.restore();
   }
 
@@ -2085,46 +2056,42 @@ export class CockpitRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Recessed reflective mirror glass showing rear sky + tinted horizon
+    // Recessed reflective mirror glass showing rear sky + tinted horizon (no ctx.clip needed)
     const pad = 4;
     const gx = centerX - mirrorW * 0.5 + pad;
     const gy = mirrorY + pad;
     const gw = mirrorW - pad * 2;
     const gh = mirrorH - pad * 2;
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(gx, gy, gw, gh, 6);
-    ctx.clip();
-
-    const mHorizon = gy + gh * 0.54 + Math.sin(pitch) * 8;
+    const mHorizon = Math.max(gy + 4, Math.min(gy + gh - 4, gy + gh * 0.54 + Math.sin(pitch) * 6));
     const mSky = ctx.createLinearGradient(0, gy, 0, gy + gh);
     mSky.addColorStop(0, biome.skyTop);
     mSky.addColorStop(0.55, biome.skyHorizon);
     mSky.addColorStop(1, biome.midMountain);
     ctx.fillStyle = mSky;
-    ctx.fillRect(gx, gy, gw, gh);
+    ctx.beginPath();
+    ctx.roundRect(gx, gy, gw, gh, 6);
+    ctx.fill();
 
     // Rear road reflection strip inside mirror
     ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
     ctx.beginPath();
     ctx.moveTo(centerX - gw * 0.16, mHorizon);
     ctx.lineTo(centerX + gw * 0.16, mHorizon);
-    ctx.lineTo(centerX + gw * 0.36, gy + gh);
-    ctx.lineTo(centerX - gw * 0.36, gy + gh);
+    ctx.lineTo(centerX + gw * 0.32, gy + gh - 2);
+    ctx.lineTo(centerX - gw * 0.32, gy + gh - 2);
     ctx.closePath();
     ctx.fill();
 
     // Subtle mirror glass specular gloss
     ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.beginPath();
-    ctx.moveTo(gx + 8, gy);
-    ctx.lineTo(gx + gw * 0.38, gy);
-    ctx.lineTo(gx + gw * 0.22, gy + gh);
-    ctx.lineTo(gx, gy + gh);
+    ctx.moveTo(gx + 10, gy + 2);
+    ctx.lineTo(gx + gw * 0.36, gy + 2);
+    ctx.lineTo(gx + gw * 0.22, gy + gh - 2);
+    ctx.lineTo(gx + 4, gy + gh - 2);
     ctx.closePath();
     ctx.fill();
-    ctx.restore();
     ctx.restore();
   }
 

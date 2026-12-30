@@ -1,5 +1,5 @@
 import { CockpitRenderer } from './cockpitRenderer';
-import { BIOMES, VEHICLES } from './progression';
+import { applyVehicleSkin, BIOMES, VEHICLE_SKINS, VEHICLES } from './progression';
 import { GameSimulation } from './physics';
 import { PIXELS_PER_METER } from './terrain';
 import type {
@@ -11,6 +11,7 @@ import type {
   VehicleBody,
   VehicleConfig,
   VehicleId,
+  VehicleSkinId,
   WheelState,
 } from './types';
 
@@ -534,7 +535,7 @@ export class GameRenderer {
     // 10. Detailed Metallic Vehicle, Shining Coilovers, Mud-Flaps, Exhaust Flames & Flowing Scarf
     this.updateDriverScarf(sim.body, sim.vehicleConfig, dt, t);
     this.updateAndDrawVisualFx(ctx, sim, biome, dt, t);
-    this.drawVehicle(ctx, sim.body, sim.vehicleConfig, sim.equippedGadget, t, true);
+    this.drawVehicle(ctx, sim.body, sim.vehicleConfig, sim.equippedGadget, t, true, sim.skinId);
 
     // Protective golden Rollcage or cyan Revive Shield aura when active
     if (sim.shieldTimer > 0 && !sim.body.crashed) {
@@ -4226,7 +4227,8 @@ export class GameRenderer {
     cfg: VehicleConfig,
     equippedGadget: string,
     time: number,
-    drawLiveScarf = false
+    drawLiveScarf = false,
+    skinId: VehicleSkinId = 'stock'
   ): void {
     const cos = Math.cos(b.angle);
     const sin = Math.sin(b.angle);
@@ -4419,12 +4421,87 @@ export class GameRenderer {
 
     this.drawDriver(ctx, cfg, b.headBobAngle, b.throttleSmooth, b.crashed);
     this.drawChassisByType(ctx, cfg, equippedGadget === 'nitro', b.angle);
+    if (skinId !== 'stock') {
+      this.drawSkinDecal(ctx, cfg, skinId);
+    }
 
     ctx.restore();
 
     // 4. Near-Side Rugged Deep-Tread Tires with Slotted Disc Brakes & Metallic Alloy Rims
     this.drawWheel(ctx, b.rearWheel, cfg.id);
     this.drawWheel(ctx, b.frontWheel, cfg.id);
+  }
+
+  private drawSkinDecal(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    skinId: VehicleSkinId
+  ): void {
+    const skin = VEHICLE_SKINS[skinId];
+    if (!skin || skin.stripeStyle === 'none') return;
+    const accent = skin.accentColor ?? cfg.accentColor;
+    const hw = cfg.chassisWidth * 0.42;
+    const yMid = 1;
+
+    ctx.save();
+    if (skin.stripeStyle === 'racing_stripe') {
+      // Twin dynamic slanted motorsport racing stripes
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.72, yMid + 4);
+      ctx.lineTo(hw * 0.85, yMid - 4);
+      ctx.lineTo(hw * 0.92, yMid + 1);
+      ctx.lineTo(-hw * 0.65, yMid + 9);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillRect(-hw * 0.55, yMid + 10, hw * 1.25, 2);
+    } else if (skin.stripeStyle === 'cyber_bolt') {
+      // Sharp neon lightning bolt along the chassis door
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.75, yMid + 6);
+      ctx.lineTo(-hw * 0.12, yMid - 3);
+      ctx.lineTo(hw * 0.08, yMid + 4);
+      ctx.lineTo(hw * 0.78, yMid - 5);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    } else if (skin.stripeStyle === 'camo_band') {
+      // Rugged tactical chevron camo patches
+      ctx.fillStyle = 'rgba(28, 25, 23, 0.45)';
+      ctx.beginPath();
+      ctx.roundRect(-hw * 0.62, yMid - 3, hw * 0.44, 9, 3);
+      ctx.roundRect(hw * 0.05, yMid + 1, hw * 0.48, 8, 3);
+      ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(-hw * 0.7, yMid + 9, hw * 1.35, 2.2);
+    } else if (skin.stripeStyle === 'gold_trim') {
+      // Royal gold wing emblem + champagne pinstripe
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.78, yMid + 3);
+      ctx.lineTo(hw * 0.82, yMid + 3);
+      ctx.stroke();
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.moveTo(0, yMid - 6);
+      ctx.lineTo(9, yMid + 3);
+      ctx.lineTo(0, yMid + 8);
+      ctx.lineTo(-9, yMid + 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   /**
@@ -6275,7 +6352,8 @@ export class GameRenderer {
 export function renderVehiclePreviewCanvas(
   canvas: HTMLCanvasElement,
   vehicleId: VehicleId,
-  equippedGadget: string
+  equippedGadget: string,
+  skinId: VehicleSkinId = 'stock'
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -6290,13 +6368,17 @@ export function renderVehiclePreviewCanvas(
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
 
-  const cfg = VEHICLES[vehicleId];
+  const cfg = applyVehicleSkin(VEHICLES[vehicleId], skinId);
   const sim = new GameSimulation(
     'highlands',
     vehicleId,
     { engine: 1, suspension: 1, tires: 1, fuel: 1, awd: 1 },
     equippedGadget as 'nitro' | 'magnet' | 'glider',
-    { nitro: 1, magnet: 1, glider: 1 }
+    { nitro: 1, magnet: 1, glider: 1 },
+    undefined,
+    0,
+    'stages',
+    skinId
   );
   const scale = vehicleId === 'monster' || vehicleId === 'desert_beast' ? 0.9 : 1.02;
   ctx.translate(w * 0.5, h * 0.62);
@@ -6320,7 +6402,7 @@ export function renderVehiclePreviewCanvas(
   b.gliderDeploy = equippedGadget === 'glider' ? 0.85 : 0;
 
   const renderer = new GameRenderer();
-  renderer.drawVehicle(ctx, b, cfg, equippedGadget, 0.5, false);
+  renderer.drawVehicle(ctx, b, cfg, equippedGadget, 0.5, false, skinId);
 
   ctx.restore();
 }

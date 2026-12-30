@@ -3,10 +3,15 @@ import {
   BIOME_ORDER,
   canClaimDailyReward,
   computePlayerLevel,
+  countClaimableDailyMissions,
   DAILY_REWARD_SCHEDULE,
+  getDailyMissionProgress,
+  getDailyMissionsForDate,
   getMilestoneProgress,
   getNextDailyRewardCoins,
   getStageStars,
+  isDailyMissionClaimed,
+  isDailyMissionCompleted,
   isMilestoneUnlocked,
   MILESTONES,
   VEHICLE_ORDER,
@@ -14,30 +19,38 @@ import {
 import type { SaveData } from '../game/types';
 import { StudioModalBackdrop } from './StudioModalBackdrop';
 
+type RewardsTab = 'missions' | 'daily' | 'achievements';
+
 interface DailyRewardModalProps {
   save: SaveData;
-  initialTab?: 'daily' | 'achievements';
+  initialTab?: RewardsTab;
   onClaimDaily: () => void;
+  onClaimDailyMission: (missionId: string) => void;
   onClaimMilestone: (milestoneId: string) => void;
   onClose: () => void;
 }
 
 export const DailyRewardModal: React.FC<DailyRewardModalProps> = ({
   save,
-  initialTab = 'daily',
+  initialTab = 'missions',
   onClaimDaily,
+  onClaimDailyMission,
   onClaimMilestone,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'daily' | 'achievements'>(initialTab);
+  const [activeTab, setActiveTab] = useState<RewardsTab>(initialTab);
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
   const dailyReady = canClaimDailyReward(save);
   const nextDailyReward = getNextDailyRewardCoins(save);
   const nextDailyHasGem = (save.dailyStreak + 1) % 3 === 0;
   const currentCycleIndex = save.dailyStreak % DAILY_REWARD_SCHEDULE.length;
   const playerLevel = computePlayerLevel(save);
+
+  const dailyMissions = getDailyMissionsForDate();
+  const claimableMissions = countClaimableDailyMissions(save);
 
   const totalStarsEarned = BIOME_ORDER.reduce((sum, b) => sum + getStageStars(save, b), 0);
   const maxStars = BIOME_ORDER.length * 3;
@@ -47,68 +60,82 @@ export const DailyRewardModal: React.FC<DailyRewardModalProps> = ({
 
   return (
     <StudioModalBackdrop
-      ariaLabel="المكافآت اليومية والإنجازات"
+      ariaLabel="المهام اليومية والمكافآت"
       testId="rewards-modal"
-      accent={activeTab === 'daily' ? 'amber' : 'sky'}
+      accent={activeTab === 'achievements' ? 'sky' : 'amber'}
     >
-      <div className="carbon-panel racing-modal-enter relative flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-amber-400/28">
+      <div className="carbon-panel racing-modal-enter relative flex max-h-[92dvh] w-full max-w-[780px] flex-col overflow-hidden rounded-2xl border border-amber-400/32 shadow-[0_24px_60px_rgba(0,0,0,0.75)]">
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-amber-400 via-yellow-200 to-sky-400"
           aria-hidden="true"
         />
-        {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0A1019]/85 px-3.5 py-2 sm:gap-3 sm:px-5 sm:py-3">
-          <div>
-            <h2 className="anime-skew inline-block rounded-lg border border-amber-400/50 bg-amber-500/18 px-2.5 py-0.5 font-display text-base font-black text-white sm:text-xl lg:text-2xl">
-              <span className="anime-unskew block">
-                {activeTab === 'daily' ? 'المكافأة اليومية' : 'الملف الشخصي والإنجازات'}
-              </span>
+
+        {/* Compact Top Bar + 3 Game Tabs */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#090F18]/92 px-3 py-2 sm:px-4">
+          <div className="flex items-center gap-2">
+            <h2 className="anime-skew rounded-md border border-amber-400/55 bg-amber-500/18 px-2.5 py-0.5 font-display text-sm font-black text-white sm:text-base">
+              <span className="anime-unskew block">مركز المهام</span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400 [@media(max-height:460px)]:hidden">
-              {activeTab === 'daily'
-                ? 'سجّل دخولك يومياً لجمع العملات الذهبية والجواهر النادرة'
-                : 'تتبع مستواك ونجومك وأكمل الإنجازات لحصد المكافآت'}
-            </p>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Tab Switcher */}
+          <div className="flex items-center gap-1.5">
             <div
-              className="flex items-center gap-0.5 rounded-xl border border-white/12 bg-[#080C12] p-0.5 sm:gap-1 sm:p-1"
+              className="flex items-center gap-0.5 rounded-xl border border-white/12 bg-[#070B12] p-0.5"
               role="tablist"
             >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'missions'}
+                data-testid="tab-missions"
+                onClick={() => setActiveTab('missions')}
+                className={`relative flex min-h-[28px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black transition-all active:scale-95 ${
+                  activeTab === 'missions'
+                    ? 'bg-gradient-to-l from-rose-400 to-amber-400 text-slate-950 shadow'
+                    : 'text-slate-300 hover:bg-white/6 hover:text-white'
+                }`}
+              >
+                <span>المهام اليومية</span>
+                {claimableMissions > 0 && activeTab !== 'missions' && (
+                  <span className="font-mono-num flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black text-slate-950">
+                    {claimableMissions}
+                  </span>
+                )}
+              </button>
+
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'daily'}
                 data-testid="tab-daily"
                 onClick={() => setActiveTab('daily')}
-                className={`relative flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-all active:scale-95 sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
+                className={`relative flex min-h-[28px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black transition-all active:scale-95 ${
                   activeTab === 'daily'
-                    ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950'
+                    ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow'
                     : 'text-slate-300 hover:bg-white/6 hover:text-white'
                 }`}
               >
-                <span>المكافأة اليومية</span>
+                <span>الدخول اليومي</span>
                 {dailyReady && activeTab !== 'daily' && (
                   <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
                 )}
               </button>
+
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'achievements'}
                 data-testid="tab-achievements"
                 onClick={() => setActiveTab('achievements')}
-                className={`relative flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-all active:scale-95 sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
+                className={`relative flex min-h-[28px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black transition-all active:scale-95 ${
                   activeTab === 'achievements'
-                    ? 'bg-gradient-to-l from-sky-400 to-blue-500 text-slate-950'
+                    ? 'bg-gradient-to-l from-sky-400 to-blue-500 text-slate-950 shadow'
                     : 'text-slate-300 hover:bg-white/6 hover:text-white'
                 }`}
               >
-                <span>الإنجازات والملف</span>
+                <span>الإنجازات</span>
                 {claimableMilestones > 0 && activeTab !== 'achievements' && (
-                  <span className="font-mono-num flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-400 px-1 text-[10px] font-black text-slate-950">
+                  <span className="font-mono-num flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-400 px-1 text-[9px] font-black text-slate-950">
                     {claimableMilestones}
                   </span>
                 )}
@@ -119,236 +146,301 @@ export const DailyRewardModal: React.FC<DailyRewardModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="إغلاق المكافآت"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95 sm:h-9 sm:w-9"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/6 text-slate-200 transition-all hover:border-amber-400/60 hover:text-white active:scale-95"
             >
-              <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 sm:h-5 sm:w-5" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6L6 18" />
               </svg>
             </button>
           </div>
         </div>
 
-        <div className="modal-scroll flex-1 space-y-3.5 overflow-y-auto p-3.5 sm:space-y-5 sm:p-5">
-          {activeTab === 'daily' ? (
-            <>
-              {/* 7-Day Daily Bonus Card */}
-              <section className="carbon-subcard rounded-2xl border border-amber-400/30 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-display text-xl font-black text-amber-300">
-                      مكافأة الدخول اليومي
-                    </h3>
-                    <p className="mt-0.5 text-xs text-slate-300">
-                      سلسلة الحضور الحالية:{' '}
-                      <span className="font-mono-num font-black text-white">{save.dailyStreak}</span> أيام · جوهرة مجانية كل 3 أيام!
-                    </p>
-                  </div>
+        {/* Game Card Deck Area */}
+        <div className="flex flex-1 flex-col justify-center overflow-hidden p-3 sm:p-4">
+          {/* TAB 1: DAILY MISSIONS — 3 Side-by-Side Racing Quest Cards */}
+          {activeTab === 'missions' && (
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
+                <span>أكمل مهام اليوم السريعة واحصل على جواهر وعملات فورية</span>
+                <span className="font-mono-num rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 text-[10px] font-black text-cyan-200">
+                  تتجدد يومياً
+                </span>
+              </div>
 
-                  <button
-                    type="button"
-                    data-testid="claim-daily-btn"
-                    disabled={!dailyReady}
-                    onClick={onClaimDaily}
-                    className={`min-h-[44px] rounded-xl px-5 py-2 text-sm font-black transition-all active:scale-95 ${
-                      dailyReady
-                        ? 'bg-gradient-to-l from-amber-300 via-amber-500 to-orange-500 text-slate-950 shadow-[0_8px_20px_rgba(245,158,11,0.35)] hover:brightness-105'
-                        : 'cursor-default border border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
-                    }`}
-                  >
-                    {dailyReady
-                      ? `استلام +${nextDailyReward} عملة${nextDailyHasGem ? ' +1 جوهرة' : ''}`
-                      : 'تم الاستلام اليوم ✓'}
-                  </button>
-                </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {dailyMissions.map((m, idx) => {
+                  const progress = getDailyMissionProgress(save, m);
+                  const completed = isDailyMissionCompleted(save, m);
+                  const claimed = isDailyMissionClaimed(save, m.id);
+                  const pct = Math.min(100, Math.round((progress / m.target) * 100));
 
-                <div className="mt-4 grid grid-cols-7 gap-1.5 sm:gap-2">
-                  {DAILY_REWARD_SCHEDULE.map((coins, idx) => {
-                    const isClaimedInCycle = dailyReady
-                      ? idx < currentCycleIndex
-                      : save.dailyStreak > 0 && idx <= (save.dailyStreak - 1) % 7;
-                    const isToday = dailyReady && idx === currentCycleIndex;
-                    const hasBonusGem = (idx + 1) % 3 === 0;
-                    return (
+                  return (
+                    <div
+                      key={m.id}
+                      data-testid={`daily-mission-card-${m.id}`}
+                      style={{ animationDelay: `${idx * 45}ms` }}
+                      className={`carbon-subcard card-stagger relative flex flex-col justify-between overflow-hidden rounded-xl border p-3 transition-all ${
+                        completed && !claimed
+                          ? 'border-emerald-400/75 shadow-[0_0_24px_rgba(16,185,129,0.25)]'
+                          : claimed
+                            ? 'border-emerald-400/30 opacity-85'
+                            : 'border-white/12'
+                      }`}
+                    >
                       <div
-                        key={idx}
-                        style={{ animationDelay: `${idx * 35}ms` }}
-                        className={`card-stagger relative flex flex-col items-center justify-center rounded-xl border px-1 py-2.5 text-center transition-colors ${
-                          isToday
-                            ? 'border-amber-400 bg-gradient-to-b from-amber-500/28 to-amber-600/12 text-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.3)]'
-                            : isClaimedInCycle
-                              ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300'
-                              : 'border-white/10 bg-[#0B121B] text-slate-400'
+                        className="absolute inset-x-0 top-0 h-[3px]"
+                        style={{ backgroundColor: m.accentColor }}
+                        aria-hidden="true"
+                      />
+
+                      <div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="rounded bg-white/8 px-1.5 py-0.5 text-[9px] font-black text-slate-300">
+                            مهمة #{idx + 1}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <span className="font-mono-num rounded bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+                              +{m.rewardCoins}
+                            </span>
+                            {m.rewardGems > 0 && (
+                              <span className="font-mono-num rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-black text-cyan-200">
+                                +{m.rewardGems} ♦
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <h3 className="mt-2 font-display text-sm font-black leading-snug text-white">
+                          {m.title}
+                        </h3>
+
+                        {/* Slim Progress Meter */}
+                        <div className="mt-3">
+                          <div className="mb-1 flex items-center justify-between text-[10px] font-bold">
+                            <span className="text-slate-400">التقدم</span>
+                            <span className="font-mono-num text-white" dir="ltr">
+                              {progress} / {m.target}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/95">
+                            <div
+                              className="h-full rounded-full transition-[width]"
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: completed ? '#22C55E' : m.accentColor,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid={`claim-mission-${m.id}`}
+                        disabled={!completed || claimed}
+                        onClick={() => onClaimDailyMission(m.id)}
+                        className={`mt-3 min-h-[34px] w-full rounded-lg px-3 py-1.5 text-xs font-black transition-all active:scale-95 ${
+                          claimed
+                            ? 'cursor-default border border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                            : completed
+                              ? 'bg-gradient-to-l from-emerald-400 to-teal-400 text-slate-950 shadow-lg hover:brightness-105'
+                              : 'cursor-not-allowed border border-white/10 bg-slate-800/80 text-slate-400'
                         }`}
                       >
-                        {isToday && (
-                          <span className="mb-0.5 rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
-                            اليوم
-                          </span>
-                        )}
-                        <span className="text-[10px] font-bold">اليوم {idx + 1}</span>
-                        <span className="font-mono-num mt-1 text-xs font-black text-white sm:text-sm">
-                          {coins}
-                        </span>
-                        {hasBonusGem && (
-                          <span className="mt-1 rounded bg-cyan-500/20 px-1 py-0.5 text-[9px] font-extrabold text-cyan-300">
-                            +1 جوهرة
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
+                        {claimed ? 'تم الاستلام ✓' : completed ? 'استلام الجائزة' : `${pct}% قيد التقدم`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-              {/* Quick Preview Link to Achievements */}
-              <div className="carbon-subcard flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-400/20 p-4">
+          {/* TAB 2: 7-DAY DAILY LOGIN DECK */}
+          {activeTab === 'daily' && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-[#0C1420]/90 px-3.5 py-2.5">
                 <div>
-                  <div className="font-display text-lg font-extrabold text-white">
-                    إنجازات المسافة والمراحل
+                  <div className="font-display text-sm font-black text-amber-300 sm:text-base">
+                    سلسلة الدخول اليومي · {save.dailyStreak} يوم
                   </div>
-                  <div className="text-xs text-slate-400">
-                    أكملت {save.claimedMilestones.length} من أصل {MILESTONES.length} إنجازاً
+                  <div className="text-[11px] font-bold text-slate-300">
+                    جوهرة مجانية كل 3 أيام متتالية!
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('achievements')}
-                  className="min-h-[40px] rounded-xl border border-sky-400/40 bg-sky-500/15 px-4 py-2 text-xs font-extrabold text-sky-200 transition-all hover:bg-sky-500/25 active:scale-95"
+                  data-testid="claim-daily-btn"
+                  disabled={!dailyReady}
+                  onClick={onClaimDaily}
+                  className={`min-h-[36px] rounded-xl px-4 py-1.5 text-xs font-black transition-all active:scale-95 sm:text-sm ${
+                    dailyReady
+                      ? 'btn-racing-primary text-slate-950 shadow-lg'
+                      : 'cursor-default border border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                  }`}
                 >
-                  عرض جميع الإنجازات
+                  {dailyReady
+                    ? `استلام +${nextDailyReward}${nextDailyHasGem ? ' و +1 ♦' : ''}`
+                    : 'تم الاستلام اليوم ✓'}
                 </button>
               </div>
-            </>
-          ) : (
-            <>
-              {/* Player Level & Career Summary Banner */}
-              <section className="carbon-subcard rounded-2xl border border-sky-400/30 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-300 via-sky-500 to-blue-600 font-mono-num text-2xl font-black text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.45)]">
-                      {playerLevel.level}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-display text-xl font-black text-white">
-                          المستوى {playerLevel.level}
-                        </h3>
-                        <span className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-xs font-extrabold text-sky-200">
-                          {playerLevel.rankTitle}
-                        </span>
-                      </div>
-                      <div className="mt-2 flex items-center gap-2.5">
-                        <div className="h-2.5 w-40 overflow-hidden rounded-full bg-slate-800 sm:w-56">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-l from-sky-300 to-blue-500"
-                            style={{ width: `${Math.max(6, playerLevel.progressPct)}%` }}
-                          />
-                        </div>
-                        <span className="font-mono-num text-xs font-bold text-slate-300" dir="ltr">
-                          {playerLevel.currentLevelXp} / {playerLevel.nextLevelXp} XP
-                        </span>
-                      </div>
-                    </div>
-                  </div>
 
-                  {/* Career Mini Metrics */}
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-xl border border-white/10 bg-[#0A111A] px-3 py-2 text-center">
-                      <div className="text-[10px] font-bold text-slate-400">النجوم</div>
-                      <div className="font-mono-num mt-0.5 text-sm font-black text-amber-300" dir="ltr">
-                        {totalStarsEarned}/{maxStars}
-                      </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {DAILY_REWARD_SCHEDULE.map((coins, idx) => {
+                  const isClaimedInCycle = dailyReady
+                    ? idx < currentCycleIndex
+                    : save.dailyStreak > 0 && idx <= (save.dailyStreak - 1) % 7;
+                  const isToday = dailyReady && idx === currentCycleIndex;
+                  const hasBonusGem = (idx + 1) % 3 === 0;
+                  return (
+                    <div
+                      key={idx}
+                      className={`relative flex flex-col items-center justify-center rounded-xl border px-1 py-2.5 text-center transition-all ${
+                        isToday
+                          ? 'border-amber-400 bg-gradient-to-b from-amber-500/28 to-amber-600/12 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.3)]'
+                          : isClaimedInCycle
+                            ? 'border-emerald-400/40 bg-emerald-500/14 text-emerald-300'
+                            : 'border-white/10 bg-[#0A111B] text-slate-400'
+                      }`}
+                    >
+                      <span className="text-[9px] font-extrabold">
+                        {isToday ? 'اليوم!' : `يوم ${idx + 1}`}
+                      </span>
+                      <span className="font-mono-num mt-1 text-xs font-black text-white sm:text-sm">
+                        {coins}
+                      </span>
+                      {hasBonusGem ? (
+                        <span className="mt-1 rounded bg-cyan-500/25 px-1 py-0.5 text-[8px] font-black text-cyan-200">
+                          +1 ♦
+                        </span>
+                      ) : (
+                        <span className="mt-1 text-[8px] font-bold text-amber-300/80">
+                          {isClaimedInCycle ? '✓' : 'عملة'}
+                        </span>
+                      )}
                     </div>
-                    <div className="rounded-xl border border-white/10 bg-[#0A111A] px-3 py-2 text-center">
-                      <div className="text-[10px] font-bold text-slate-400">أفضل مسافة</div>
-                      <div className="font-mono-num mt-0.5 text-sm font-black text-white" dir="ltr">
-                        {save.bestDistance}m
-                      </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: PROFILE STRIP + HORIZONTAL ACHIEVEMENT CARDS */}
+          {activeTab === 'achievements' && (
+            <div className="flex flex-col gap-2.5">
+              {/* Compact Profile Telemetry Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/30 bg-[#0B1422]/92 px-3 py-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-300 to-blue-600 font-mono-num text-base font-black text-slate-950">
+                    {playerLevel.level}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-black text-white">
+                      <span>المستوى {playerLevel.level}</span>
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-200">
+                        {playerLevel.rankTitle}
+                      </span>
                     </div>
-                    <div className="rounded-xl border border-white/10 bg-[#0A111A] px-3 py-2 text-center">
-                      <div className="text-[10px] font-bold text-slate-400">المركبات</div>
-                      <div className="font-mono-num mt-0.5 text-sm font-black text-sky-300" dir="ltr">
-                        {save.unlockedVehicles.length}/{VEHICLE_ORDER.length}
+                    <div className="mt-1 flex items-center gap-2">
+                      <div className="h-1.5 w-28 overflow-hidden rounded-full bg-slate-800 sm:w-40">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-l from-sky-300 to-blue-500"
+                          style={{ width: `${Math.max(8, playerLevel.progressPct)}%` }}
+                        />
                       </div>
+                      <span className="font-mono-num text-[10px] font-bold text-slate-400" dir="ltr">
+                        {playerLevel.currentLevelXp}/{playerLevel.nextLevelXp} XP
+                      </span>
                     </div>
                   </div>
                 </div>
-              </section>
 
-              {/* Distance & Stage Milestones List */}
-              <section>
-                <h3 className="mb-3 font-display text-lg font-black text-white">
-                  إنجازات المسافة والمراحل
-                </h3>
-                <div className="space-y-2.5">
-                  {MILESTONES.map((m, idx) => {
-                    const progress = getMilestoneProgress(save, m);
-                    const unlocked = isMilestoneUnlocked(save, m);
-                    const claimed = save.claimedMilestones.includes(m.id);
-                    const pct = Math.min(100, Math.round((progress / m.targetValue) * 100));
-                    const unit = m.targetType === 'distance' ? 'm' : '';
+                <div className="flex items-center gap-1.5 text-[10px] font-black">
+                  <span className="rounded-lg border border-amber-400/30 bg-amber-500/12 px-2 py-1 text-amber-300">
+                    ★ {totalStarsEarned}/{maxStars}
+                  </span>
+                  <span className="rounded-lg border border-white/12 bg-white/6 px-2 py-1 text-white" dir="ltr">
+                    {save.bestDistance}m
+                  </span>
+                  <span className="rounded-lg border border-sky-400/30 bg-sky-500/12 px-2 py-1 text-sky-200">
+                    {save.unlockedVehicles.length}/{VEHICLE_ORDER.length} سيارات
+                  </span>
+                </div>
+              </div>
 
-                    return (
-                      <div
-                        key={m.id}
-                        style={{ animationDelay: `${Math.min(idx * 40, 240)}ms` }}
-                        className={`carbon-subcard card-stagger flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center ${
-                          unlocked && !claimed
-                            ? 'border-emerald-400/45 shadow-[0_0_18px_rgba(16,185,129,0.18)]'
-                            : 'border-white/10'
-                        }`}
-                      >
-                        <div className="flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h4 className="font-display text-lg font-extrabold text-white">
-                              {m.title}
-                            </h4>
-                            <span className="font-mono-num rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-bold text-amber-300">
-                              +{m.rewardCoins} عملة
-                            </span>
-                            <span className="font-mono-num rounded-md bg-cyan-500/15 px-2 py-0.5 text-xs font-bold text-cyan-300">
-                              +{m.rewardGems} جوهرة
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-xs text-slate-400">{m.description}</p>
-                          <div className="mt-2.5 flex items-center gap-2.5">
-                            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
-                              <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundColor: claimed || unlocked ? '#22C55E' : '#F59E0B',
-                                }}
-                              />
-                            </div>
-                            <span className="font-mono-num text-[11px] font-bold text-slate-300" dir="ltr">
-                              {Math.min(progress, m.targetValue)}
-                              {unit} / {m.targetValue}
-                              {unit}
-                            </span>
-                          </div>
+              {/* Horizontal Snap-Scrolling Achievement Cards */}
+              <div className="modal-scroll flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1.5">
+                {MILESTONES.map((m) => {
+                  const progress = getMilestoneProgress(save, m);
+                  const unlocked = isMilestoneUnlocked(save, m);
+                  const claimed = save.claimedMilestones.includes(m.id);
+                  const pct = Math.min(100, Math.round((progress / m.targetValue) * 100));
+                  const unit = m.targetType === 'distance' ? 'm' : '';
+
+                  return (
+                    <div
+                      key={m.id}
+                      className={`carbon-subcard flex w-[186px] shrink-0 snap-start flex-col justify-between rounded-xl border p-3 ${
+                        unlocked && !claimed
+                          ? 'border-emerald-400/65 shadow-[0_0_18px_rgba(16,185,129,0.2)]'
+                          : 'border-white/12'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono-num rounded bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+                            +{m.rewardCoins}
+                          </span>
+                          <span className="font-mono-num rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-black text-cyan-200">
+                            +{m.rewardGems} ♦
+                          </span>
                         </div>
+                        <h4 className="mt-2 font-display text-xs font-black text-white">
+                          {m.title}
+                        </h4>
+                        <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-400">
+                          {m.description}
+                        </p>
+                      </div>
 
+                      <div className="mt-2.5">
+                        <div className="mb-1 flex items-center justify-between font-mono-num text-[9px] font-bold text-slate-300" dir="ltr">
+                          <span>
+                            {Math.min(progress, m.targetValue)}
+                            {unit}/{m.targetValue}
+                            {unit}
+                          </span>
+                          <span>{pct}%</span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: claimed || unlocked ? '#22C55E' : '#F59E0B',
+                            }}
+                          />
+                        </div>
                         <button
                           type="button"
                           disabled={!unlocked || claimed}
                           onClick={() => onClaimMilestone(m.id)}
-                          className={`min-h-[40px] shrink-0 rounded-xl px-4 py-2 text-xs font-extrabold transition-all active:scale-95 sm:text-sm ${
+                          className={`mt-2 min-h-[28px] w-full rounded-lg px-2 py-1 text-[11px] font-black transition-all active:scale-95 ${
                             claimed
                               ? 'cursor-default border border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
                               : unlocked
-                                ? 'bg-emerald-500 text-slate-950 shadow-lg hover:bg-emerald-400'
+                                ? 'bg-emerald-500 text-slate-950 shadow'
                                 : 'cursor-not-allowed bg-slate-800 text-slate-500'
                           }`}
                         >
-                          {claimed ? 'مكتمل ✓' : unlocked ? 'استلام المكافأة' : 'قيد التقدم'}
+                          {claimed ? 'مكتمل ✓' : unlocked ? 'استلام' : 'قيد التقدم'}
                         </button>
                       </div>
-                    );
-                  })}
-                </div>
-              </section>
-            </>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
       </div>

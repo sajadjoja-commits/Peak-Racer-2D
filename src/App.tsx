@@ -20,6 +20,7 @@ import {
   showRewardedAd,
 } from './game/ads';
 import { SoundEngine } from './game/audio';
+import { haptics } from './game/haptics';
 import { GameSimulation, INITIAL_TIME_ATTACK_SECONDS } from './game/physics';
 import {
   applyPurchaseRewardToSave,
@@ -30,6 +31,7 @@ import {
 } from './game/purchases';
 import {
   BIOMES,
+  claimDailyMission,
   claimDailyReward,
   claimMilestone,
   completeStageAndUnlockNext,
@@ -38,13 +40,17 @@ import {
   persistSaveData,
   purchaseUpgrade,
   purchaseUpgradeWithGems,
+  recordRunDailyMissionProgress,
   resetSaveData,
   spendGemsForRevive,
   unlockBiomeWithGems,
   unlockOrEquipGadget,
+  unlockOrEquipSkin,
   unlockOrSelectVehicle,
+  unlockSkinWithGems,
   unlockVehicleWithGems,
   upgradeGadget,
+  VEHICLE_SKINS,
   VEHICLES,
 } from './game/progression';
 import { GameRenderer } from './game/renderer';
@@ -62,6 +68,7 @@ import type {
   SaveData,
   UpgradeKey,
   VehicleId,
+  VehicleSkinId,
 } from './game/types';
 
 function getBestMetersForMode(save: SaveData): number {
@@ -134,7 +141,7 @@ export default function App() {
   const [shopToast, setShopToast] = useState<{ id: number; message: string } | null>(null);
   const [stagesOpen, setStagesOpen] = useState(false);
   const [rewardsOpen, setRewardsOpen] = useState(false);
-  const [rewardsTab, setRewardsTab] = useState<'daily' | 'achievements'>('daily');
+  const [rewardsTab, setRewardsTab] = useState<'missions' | 'daily' | 'achievements'>('missions');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>(
     () => save.settings.defaultCamera
@@ -167,6 +174,7 @@ export default function App() {
   const soundRef = useRef<SoundEngine | null>(null);
   const resizeCanvasRef = useRef<(() => void) | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const prevNitroActiveRef = useRef<boolean>(false);
 
   // Track already-banked run earnings so Mid-Stage Revive never double-counts coins or gems
   const bankedRunCoinsRef = useRef<number>(0);
@@ -184,6 +192,17 @@ export default function App() {
   anyModalOpenRef.current = anyModalOpen;
   loadingActiveRef.current = loadingActive;
   cameraModeRef.current = cameraMode;
+
+  // Keep haptics engine synced with user setting
+  useEffect(() => {
+    haptics.setEnabled(save.settings.hapticsEnabled);
+  }, [save.settings.hapticsEnabled]);
+
+  // Play energetic racing music during active gameplay; cleanly stop in menus, pause, ads, or loading
+  useEffect(() => {
+    const shouldPlayMusic = phase === 'playing' && !anyModalOpen && !loadingActive && !adBusy;
+    soundRef.current?.setMusicActive(shouldPlayMusic);
+  }, [adBusy, anyModalOpen, loadingActive, phase]);
 
   // Mirror state machine to document.body.dataset.state
   useEffect(() => {
@@ -275,6 +294,7 @@ export default function App() {
 
   const buildSimulation = useCallback((currentSave: SaveData) => {
     const prevBestMeters = getBestMetersForMode(currentSave);
+    const activeSkin = currentSave.equippedSkins?.[currentSave.selectedVehicle] ?? 'stock';
     const sim = new GameSimulation(
       currentSave.selectedBiome,
       currentSave.selectedVehicle,
@@ -283,9 +303,11 @@ export default function App() {
       currentSave.gadgetLevels,
       undefined,
       prevBestMeters,
-      currentSave.selectedMode
+      currentSave.selectedMode,
+      activeSkin
     );
     simRef.current = sim;
+    prevNitroActiveRef.current = false;
     bankedRunCoinsRef.current = 0;
     bankedRunGemsRef.current = 0;
     stuntBannerRef.current = null;
@@ -350,11 +372,7 @@ export default function App() {
         completionGems = stageRes.completionGems;
       }
 
-      saveRef.current = updatedSave;
-      persistSaveData(updatedSave);
-      setSave(updatedSave);
-
-      setRunSummary({
+      const summary: RunSummary = {
         reason,
         gameMode: mode,
         distance: dist,
@@ -375,7 +393,15 @@ export default function App() {
         unlockedNextBiome,
         revivesUsed: sim.revivesUsed,
         reviveGemCost: getReviveGemCost(sim.revivesUsed),
-      });
+      };
+
+      updatedSave = recordRunDailyMissionProgress(updatedSave, summary);
+
+      saveRef.current = updatedSave;
+      persistSaveData(updatedSave);
+      setSave(updatedSave);
+
+      setRunSummary(summary);
 
       setVictoryCoinsDoubled(false);
       phaseRef.current = 'gameover';
@@ -605,6 +631,15 @@ export default function App() {
         if (patch.sfxVolume !== undefined) {
           soundRef.current?.setVolume(nextSettings.sfxVolume);
         }
+        if (patch.musicVolume !== undefined) {
+          soundRef.current?.setMusicVolume(nextSettings.musicVolume);
+        }
+        if (patch.hapticsEnabled !== undefined) {
+          haptics.setEnabled(nextSettings.hapticsEnabled);
+          if (nextSettings.hapticsEnabled) {
+            haptics.uiTap();
+          }
+        }
         if (patch.defaultCamera !== undefined) {
           cameraModeRef.current = nextSettings.defaultCamera;
           setCameraMode(nextSettings.defaultCamera);
@@ -620,12 +655,15 @@ export default function App() {
 
   const handleResetProgress = useCallback(() => {
     soundRef.current?.silenceLoops();
+    soundRef.current?.setMusicActive(false);
     clearInputs();
     const fresh = resetSaveData();
     saveRef.current = fresh;
     setSave(fresh);
     soundRef.current?.setMuted(fresh.muted);
     soundRef.current?.setVolume(fresh.settings.sfxVolume);
+    soundRef.current?.setMusicVolume(fresh.settings.musicVolume);
+    haptics.setEnabled(fresh.settings.hapticsEnabled);
     cameraModeRef.current = fresh.settings.defaultCamera;
     setCameraMode(fresh.settings.defaultCamera);
     setGarageOpen(false);
@@ -732,16 +770,35 @@ export default function App() {
     const res = claimDailyReward(saveRef.current);
     if (!res) return;
     soundRef.current?.playStageVictory();
+    haptics.reward();
     saveRef.current = res.save;
     persistSaveData(res.save);
     setSave(res.save);
   }, []);
+
+  const handleClaimDailyMission = useCallback(
+    (missionId: string) => {
+      soundRef.current?.unlock();
+      const res = claimDailyMission(saveRef.current, missionId);
+      if (!res) return;
+      soundRef.current?.playGem();
+      haptics.reward();
+      saveRef.current = res.save;
+      persistSaveData(res.save);
+      setSave(res.save);
+      showShopToast(
+        `تم استلام مكافأة المهمة (+${res.rewardCoins} عملة${res.rewardGems > 0 ? ` و +${res.rewardGems} جوهرة` : ''})`
+      );
+    },
+    [showShopToast]
+  );
 
   const handleClaimMilestone = useCallback((milestoneId: string) => {
     soundRef.current?.unlock();
     const res = claimMilestone(saveRef.current, milestoneId);
     if (!res) return;
     soundRef.current?.playUpgrade();
+    haptics.reward();
     saveRef.current = res.save;
     persistSaveData(res.save);
     setSave(res.save);
@@ -785,6 +842,7 @@ export default function App() {
       const next = purchaseUpgrade(saveRef.current, vehicleId, key);
       if (!next) return;
       soundRef.current?.playUpgrade();
+      haptics.uiTap();
       saveRef.current = next;
       persistSaveData(next);
       setSave(next);
@@ -801,6 +859,7 @@ export default function App() {
       const next = purchaseUpgradeWithGems(saveRef.current, vehicleId, key);
       if (!next) return;
       soundRef.current?.playGem();
+      haptics.uiTap();
       saveRef.current = next;
       persistSaveData(next);
       setSave(next);
@@ -817,6 +876,7 @@ export default function App() {
       const next = unlockOrSelectVehicle(saveRef.current, vehicleId);
       if (!next) return;
       soundRef.current?.playUpgrade();
+      haptics.uiTap();
       saveRef.current = next;
       persistSaveData(next);
       setSave(next);
@@ -833,6 +893,7 @@ export default function App() {
       const next = unlockVehicleWithGems(saveRef.current, vehicleId);
       if (!next) return;
       soundRef.current?.playGem();
+      haptics.reward();
       saveRef.current = next;
       persistSaveData(next);
       setSave(next);
@@ -843,12 +904,55 @@ export default function App() {
     [buildSimulation]
   );
 
+  const handleEquipOrUnlockSkin = useCallback(
+    (vehicleId: VehicleId, skinId: VehicleSkinId) => {
+      soundRef.current?.unlock();
+      const wasUnlocked = saveRef.current.unlockedSkins.includes(skinId);
+      const next = unlockOrEquipSkin(saveRef.current, vehicleId, skinId);
+      if (!next) return;
+      if (wasUnlocked) {
+        soundRef.current?.playUiClick();
+        haptics.uiTap();
+      } else {
+        soundRef.current?.playUpgrade();
+        haptics.reward();
+        showShopToast(`تم فتح وتطبيق طلاء ${VEHICLE_SKINS[skinId].name}!`);
+      }
+      saveRef.current = next;
+      persistSaveData(next);
+      setSave(next);
+      if (phaseRef.current === 'title') {
+        buildSimulation(next);
+      }
+    },
+    [buildSimulation, showShopToast]
+  );
+
+  const handleUnlockSkinWithGems = useCallback(
+    (vehicleId: VehicleId, skinId: VehicleSkinId) => {
+      soundRef.current?.unlock();
+      const next = unlockSkinWithGems(saveRef.current, vehicleId, skinId);
+      if (!next) return;
+      soundRef.current?.playGem();
+      haptics.reward();
+      saveRef.current = next;
+      persistSaveData(next);
+      setSave(next);
+      if (phaseRef.current === 'title') {
+        buildSimulation(next);
+      }
+      showShopToast(`تم فتح وتطبيق طلاء ${VEHICLE_SKINS[skinId].name}!`);
+    },
+    [buildSimulation, showShopToast]
+  );
+
   const handleEquipOrUnlockGadget = useCallback(
     (gadgetId: GadgetId) => {
       soundRef.current?.unlock();
       const next = unlockOrEquipGadget(saveRef.current, gadgetId);
       if (!next) return;
       soundRef.current?.playUpgrade();
+      haptics.uiTap();
       saveRef.current = next;
       persistSaveData(next);
       setSave(next);
@@ -864,6 +968,7 @@ export default function App() {
     const next = upgradeGadget(saveRef.current, gadgetId);
     if (!next) return;
     soundRef.current?.playUpgrade();
+    haptics.uiTap();
     saveRef.current = next;
     persistSaveData(next);
     setSave(next);
@@ -1106,14 +1211,14 @@ export default function App() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx =
-      canvas.getContext('2d', { alpha: false, desynchronized: true }) ?? canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d');
     if (!ctx) return;
 
     rendererRef.current = new GameRenderer();
     soundRef.current = new SoundEngine(
       saveRef.current.muted,
-      saveRef.current.settings.sfxVolume
+      saveRef.current.settings.sfxVolume,
+      saveRef.current.settings.musicVolume
     );
     buildSimulation(saveRef.current);
 
@@ -1157,10 +1262,11 @@ export default function App() {
     window.addEventListener('orientationchange', resizeCanvas);
     window.visualViewport?.addEventListener('resize', resizeCanvas);
 
-    // Auto-pause & silence engine loops when app moves to background (Android / mobile Web)
+    // Auto-pause & silence engine/music loops when app moves to background (Android / mobile Web)
     const handleVisibilityChange = () => {
       if (document.hidden) {
         soundRef.current?.silenceLoops();
+        soundRef.current?.setMusicActive(false);
         keyInputRef.current = { gas: false, brake: false, nitro: false };
         touchInputRef.current = { gas: false, brake: false, nitro: false };
         setActiveInput({ gas: false, brake: false, nitro: false });
@@ -1183,6 +1289,7 @@ export default function App() {
       },
       onGemPickup: () => {
         soundRef.current?.playGem();
+        haptics.uiTap();
         stuntBannerRef.current = {
           label: 'جوهرة نادرة!',
           bonus: '+1 جوهرة',
@@ -1192,9 +1299,11 @@ export default function App() {
       },
       onFuelPickup: () => {
         soundRef.current?.playFuel();
+        haptics.uiTap();
       },
       onCheckpointPassed: (bonusSeconds: number, index: number) => {
         soundRef.current?.playCheckpoint();
+        haptics.uiTap();
         stuntBannerRef.current = {
           label: `بوابة التوقيت ${index}`,
           bonus: `+${bonusSeconds} ثوانٍ!`,
@@ -1204,9 +1313,11 @@ export default function App() {
       },
       onHardLanding: (intensity: number) => {
         soundRef.current?.playThud(intensity);
+        haptics.landing(intensity);
       },
       onStuntLanded: (events: { label: string; bonusCoins: number }[]) => {
         soundRef.current?.playCelebration();
+        haptics.flip();
         const combinedLabel = events.map((e) => e.label).join(' + ');
         const bonusTotal = events.reduce((acc, e) => acc + e.bonusCoins, 0);
         stuntBannerRef.current = {
@@ -1218,6 +1329,7 @@ export default function App() {
       },
       onNewBestPassed: () => {
         soundRef.current?.playCelebration();
+        haptics.reward();
         stuntBannerRef.current = {
           label: 'رقم قياسي جديد!',
           bonus: 'تجاوزت أفضل مسافة',
@@ -1227,6 +1339,7 @@ export default function App() {
       },
       onStageVictory: () => {
         soundRef.current?.playStageVictory();
+        haptics.victory();
         stuntBannerRef.current = {
           label: 'اكتملت المرحلة!',
           bonus: 'عبور خط النهاية',
@@ -1240,6 +1353,7 @@ export default function App() {
         } else {
           soundRef.current?.playCheckpoint();
         }
+        haptics.flip();
         stuntBannerRef.current = {
           label,
           bonus: sublabel,
@@ -1249,12 +1363,14 @@ export default function App() {
       },
       onSlowMoStart: () => {
         soundRef.current?.playSlowMoEnter();
+        haptics.flip();
       },
       onSlowMoEnd: () => {
         soundRef.current?.playSlowMoSnap();
       },
       onCrash: () => {
         soundRef.current?.playCrash();
+        haptics.crash();
         phaseRef.current = 'crashing';
         setPhase('crashing');
       },
@@ -1319,6 +1435,11 @@ export default function App() {
           combinedInput.nitro = keyInputRef.current.nitro || touchInputRef.current.nitro;
 
           const result = sim.step(dt, combinedInput, physicsCallbacks);
+
+          if (sim.body.nitroActive && !prevNitroActiveRef.current) {
+            haptics.nitro();
+          }
+          prevNitroActiveRef.current = sim.body.nitroActive;
 
           sound?.updateEngine(
             sim.body.rpm,
@@ -1558,12 +1679,13 @@ export default function App() {
         />
       )}
 
-      {/* Daily Rewards & Profile/Achievements Modal */}
+      {/* Daily Missions, Daily Rewards & Profile/Achievements Modal */}
       {rewardsOpen && (
         <DailyRewardModal
           save={save}
           initialTab={rewardsTab}
           onClaimDaily={handleClaimDaily}
+          onClaimDailyMission={handleClaimDailyMission}
           onClaimMilestone={handleClaimMilestone}
           onClose={() => setRewardsOpen(false)}
         />
@@ -1585,6 +1707,8 @@ export default function App() {
           onPurchaseUpgradeWithGems={handlePurchaseUpgradeWithGems}
           onSelectOrUnlockVehicle={handleSelectOrUnlockVehicle}
           onUnlockVehicleWithGems={handleUnlockVehicleWithGems}
+          onEquipOrUnlockSkin={handleEquipOrUnlockSkin}
+          onUnlockSkinWithGems={handleUnlockSkinWithGems}
           onEquipOrUnlockGadget={handleEquipOrUnlockGadget}
           onUpgradeGadget={handleUpgradeGadget}
         />

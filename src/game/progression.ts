@@ -3,17 +3,22 @@ import type {
   BiomeId,
   CameraViewMode,
   ControlSize,
+  DailyMissionConfig,
+  DailyMissionState,
   GadgetConfig,
   GadgetId,
   GameMode,
   GameSettings,
   GraphicsQuality,
   MilestoneConfig,
+  RunSummary,
   SaveData,
   UpgradeKey,
   UpgradeLevels,
   VehicleConfig,
   VehicleId,
+  VehicleSkinConfig,
+  VehicleSkinId,
 } from './types';
 import { hasRemoveAds } from './purchases';
 
@@ -784,15 +789,196 @@ export const GADGETS: Record<GadgetId, GadgetConfig> = {
 
 export const GADGET_ORDER: GadgetId[] = ['nitro', 'magnet', 'glider'];
 
+export const VEHICLE_SKINS: Record<VehicleSkinId, VehicleSkinConfig> = {
+  stock: {
+    id: 'stock',
+    name: 'الطلاء الأصلي',
+    decalLabel: 'قياسي',
+    primaryColor: null,
+    secondaryColor: null,
+    accentColor: null,
+    stripeStyle: 'none',
+    costCoins: 0,
+    costGems: 0,
+  },
+  crimson_drift: {
+    id: 'crimson_drift',
+    name: 'لهب القرمز',
+    decalLabel: 'خط سباق',
+    primaryColor: '#E11D48',
+    secondaryColor: '#4C0519',
+    accentColor: '#FDE047',
+    stripeStyle: 'racing_stripe',
+    costCoins: 650,
+    costGems: 2,
+  },
+  cobalt_turbo: {
+    id: 'cobalt_turbo',
+    name: 'توربو أزرق',
+    decalLabel: 'خطوط GT',
+    primaryColor: '#2563EB',
+    secondaryColor: '#1E293B',
+    accentColor: '#38BDF8',
+    stripeStyle: 'racing_stripe',
+    costCoins: 900,
+    costGems: 2,
+  },
+  desert_camo: {
+    id: 'desert_camo',
+    name: 'تمويه الصحراء',
+    decalLabel: 'عسكري',
+    primaryColor: '#B48A5A',
+    secondaryColor: '#4A3926',
+    accentColor: '#F59E0B',
+    stripeStyle: 'camo_band',
+    costCoins: 1200,
+    costGems: 3,
+  },
+  midnight_neon: {
+    id: 'midnight_neon',
+    name: 'نيون الليل',
+    decalLabel: 'برق سايبر',
+    primaryColor: '#1E1B4B',
+    secondaryColor: '#09090B',
+    accentColor: '#22D3EE',
+    stripeStyle: 'cyber_bolt',
+    costCoins: 1750,
+    costGems: 4,
+  },
+  tokyo_cyber: {
+    id: 'tokyo_cyber',
+    name: 'طوكيو سايبر',
+    decalLabel: 'أضواء نيون',
+    primaryColor: '#EC4899',
+    secondaryColor: '#1E1038',
+    accentColor: '#38BDF8',
+    stripeStyle: 'cyber_bolt',
+    costCoins: 2400,
+    costGems: 5,
+  },
+  royal_gold: {
+    id: 'royal_gold',
+    name: 'الذهب الملكي',
+    decalLabel: 'نسخة فاخرة',
+    primaryColor: '#F59E0B',
+    secondaryColor: '#292014',
+    accentColor: '#FEF08A',
+    stripeStyle: 'gold_trim',
+    costCoins: 3500,
+    costGems: 6,
+  },
+};
+
+export const VEHICLE_SKIN_ORDER: VehicleSkinId[] = [
+  'stock',
+  'crimson_drift',
+  'cobalt_turbo',
+  'desert_camo',
+  'midnight_neon',
+  'tokyo_cyber',
+  'royal_gold',
+];
+
+export function applyVehicleSkin(
+  base: VehicleConfig,
+  skinId: VehicleSkinId = 'stock'
+): VehicleConfig {
+  const skin = VEHICLE_SKINS[skinId];
+  if (!skin || skin.id === 'stock') return base;
+  return {
+    ...base,
+    primaryColor: skin.primaryColor ?? base.primaryColor,
+    secondaryColor: skin.secondaryColor ?? base.secondaryColor,
+    accentColor: skin.accentColor ?? base.accentColor,
+  };
+}
+
+export const DAILY_MISSION_POOL: DailyMissionConfig[] = [
+  {
+    id: 'daily_flips',
+    kind: 'flips',
+    title: 'قم بـ 3 شقلبات هوائية',
+    target: 3,
+    rewardCoins: 220,
+    rewardGems: 2,
+    accentColor: '#F43F5E',
+  },
+  {
+    id: 'daily_baghdad_coins',
+    kind: 'baghdad_coins',
+    title: 'اجمع 400 عملة في بغداد',
+    target: 400,
+    rewardCoins: 260,
+    rewardGems: 2,
+    accentColor: '#F97316',
+  },
+  {
+    id: 'daily_distance',
+    kind: 'distance',
+    title: 'اقطع 900م مجموعاً اليوم',
+    target: 900,
+    rewardCoins: 220,
+    rewardGems: 1,
+    accentColor: '#38BDF8',
+  },
+  {
+    id: 'daily_coins',
+    kind: 'coins',
+    title: 'اجمع 650 عملة في السباق',
+    target: 650,
+    rewardCoins: 250,
+    rewardGems: 2,
+    accentColor: '#F59E0B',
+  },
+  {
+    id: 'daily_fuel',
+    kind: 'fuel_cans',
+    title: 'التقط 4 عبوات وقود',
+    target: 4,
+    rewardCoins: 180,
+    rewardGems: 1,
+    accentColor: '#22C55E',
+  },
+  {
+    id: 'daily_stage',
+    kind: 'stage_clear',
+    title: 'أكمل مرحلة حتى النهاية',
+    target: 1,
+    rewardCoins: 350,
+    rewardGems: 3,
+    accentColor: '#A855F7',
+  },
+];
+
 export function createDefaultUpgrades(): UpgradeLevels {
   return { engine: 1, suspension: 1, tires: 1, fuel: 1, awd: 1 };
+}
+
+export function createDefaultEquippedSkins(): Record<VehicleId, VehicleSkinId> {
+  return {
+    buggy: 'stock',
+    rally: 'stock',
+    monster: 'stock',
+    desert_beast: 'stock',
+    peak_rocket: 'stock',
+  };
+}
+
+export function createDefaultDailyMissions(dateKey = getTodayDateKey()): DailyMissionState {
+  return {
+    dateKey,
+    progress: {},
+    claimedIds: [],
+  };
 }
 
 export function createDefaultSettings(): GameSettings {
   return {
     sfxVolume: 0.85,
+    musicVolume: 0.45,
     graphicsQuality: 'high',
     screenShake: true,
+    hapticsEnabled: true,
     controlSize: 'standard',
     defaultCamera: 'side',
   };
@@ -823,6 +1009,8 @@ export function createDefaultSaveData(): SaveData {
     completedBiomes: [],
     selectedVehicle: 'buggy',
     unlockedVehicles: ['buggy'],
+    unlockedSkins: ['stock'],
+    equippedSkins: createDefaultEquippedSkins(),
     upgrades: {
       buggy: createDefaultUpgrades(),
       rally: createDefaultUpgrades(),
@@ -839,6 +1027,7 @@ export function createDefaultSaveData(): SaveData {
     },
     lastDailyClaimDate: null,
     dailyStreak: 0,
+    dailyMissions: createDefaultDailyMissions(),
     claimedMilestones: [],
     removeAdsOwned: false,
     muted: false,
@@ -1151,8 +1340,139 @@ export function claimMilestone(
   };
 }
 
+export function getDailyMissionsForDate(dateKey = getTodayDateKey()): DailyMissionConfig[] {
+  // Deterministic daily rotation picking 3 distinct short quests every calendar day
+  let hash = 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash = (hash * 31 + dateKey.charCodeAt(i)) >>> 0;
+  }
+  const count = DAILY_MISSION_POOL.length;
+  const start = hash % count;
+  const selected: DailyMissionConfig[] = [];
+  for (let i = 0; i < 3; i++) {
+    selected.push(DAILY_MISSION_POOL[(start + i * 2) % count]);
+  }
+  return selected;
+}
+
+export function ensureDailyMissionState(
+  save: SaveData,
+  todayKey = getTodayDateKey()
+): DailyMissionState {
+  if (save.dailyMissions && save.dailyMissions.dateKey === todayKey) {
+    return save.dailyMissions;
+  }
+  return createDefaultDailyMissions(todayKey);
+}
+
+export function getDailyMissionProgress(
+  save: SaveData,
+  mission: DailyMissionConfig,
+  todayKey = getTodayDateKey()
+): number {
+  const state = ensureDailyMissionState(save, todayKey);
+  return Math.min(mission.target, Math.max(0, Math.floor(state.progress[mission.id] ?? 0)));
+}
+
+export function isDailyMissionCompleted(
+  save: SaveData,
+  mission: DailyMissionConfig,
+  todayKey = getTodayDateKey()
+): boolean {
+  return getDailyMissionProgress(save, mission, todayKey) >= mission.target;
+}
+
+export function isDailyMissionClaimed(
+  save: SaveData,
+  missionId: string,
+  todayKey = getTodayDateKey()
+): boolean {
+  const state = ensureDailyMissionState(save, todayKey);
+  return state.claimedIds.includes(missionId);
+}
+
+export function recordRunDailyMissionProgress(
+  save: SaveData,
+  summary: RunSummary,
+  todayKey = getTodayDateKey()
+): SaveData {
+  const state = ensureDailyMissionState(save, todayKey);
+  const missions = getDailyMissionsForDate(todayKey);
+  const nextProgress: Record<string, number> = { ...state.progress };
+
+  for (const m of missions) {
+    let delta = 0;
+    if (m.kind === 'flips') {
+      delta = Math.max(0, summary.flipsCount);
+    } else if (m.kind === 'coins') {
+      delta = Math.max(0, summary.coinsEarned);
+    } else if (m.kind === 'distance') {
+      delta = Math.max(0, Math.floor(summary.distance));
+    } else if (m.kind === 'fuel_cans') {
+      delta = Math.max(0, summary.fuelCansCollected);
+    } else if (m.kind === 'baghdad_coins') {
+      delta = summary.biomeId === 'baghdad' ? Math.max(0, summary.coinsEarned) : 0;
+    } else if (m.kind === 'stage_clear') {
+      delta = summary.stageCleared ? 1 : 0;
+    }
+    if (delta > 0) {
+      nextProgress[m.id] = Math.min(m.target, (nextProgress[m.id] ?? 0) + delta);
+    }
+  }
+
+  return {
+    ...save,
+    dailyMissions: {
+      dateKey: todayKey,
+      progress: nextProgress,
+      claimedIds: [...state.claimedIds],
+    },
+  };
+}
+
+export function claimDailyMission(
+  save: SaveData,
+  missionId: string,
+  todayKey = getTodayDateKey()
+): { save: SaveData; rewardCoins: number; rewardGems: number } | null {
+  const state = ensureDailyMissionState(save, todayKey);
+  if (state.claimedIds.includes(missionId)) return null;
+  const missions = getDailyMissionsForDate(todayKey);
+  const mission = missions.find((m) => m.id === missionId);
+  if (!mission) return null;
+  if ((state.progress[mission.id] ?? 0) < mission.target) return null;
+
+  return {
+    rewardCoins: mission.rewardCoins,
+    rewardGems: mission.rewardGems,
+    save: {
+      ...save,
+      coins: save.coins + mission.rewardCoins,
+      gems: save.gems + mission.rewardGems,
+      dailyMissions: {
+        dateKey: todayKey,
+        progress: { ...state.progress },
+        claimedIds: [...state.claimedIds, missionId],
+      },
+    },
+  };
+}
+
+export function countClaimableDailyMissions(save: SaveData, todayKey = getTodayDateKey()): number {
+  const state = ensureDailyMissionState(save, todayKey);
+  const missions = getDailyMissionsForDate(todayKey);
+  let count = 0;
+  for (const m of missions) {
+    if (!state.claimedIds.includes(m.id) && (state.progress[m.id] ?? 0) >= m.target) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function getClaimableRewardsCount(save: SaveData, todayKey = getTodayDateKey()): number {
   let count = canClaimDailyReward(save, todayKey) ? 1 : 0;
+  count += countClaimableDailyMissions(save, todayKey);
   for (const m of MILESTONES) {
     if (!save.claimedMilestones.includes(m.id) && isMilestoneUnlocked(save, m)) {
       count += 1;
@@ -1362,6 +1682,62 @@ export function upgradeGadget(save: SaveData, gadgetId: GadgetId): SaveData | nu
   };
 }
 
+export function unlockOrEquipSkin(
+  save: SaveData,
+  vehicleId: VehicleId,
+  skinId: VehicleSkinId
+): SaveData | null {
+  if (!(skinId in VEHICLE_SKINS)) return null;
+  if (save.unlockedSkins.includes(skinId)) {
+    return {
+      ...save,
+      equippedSkins: {
+        ...save.equippedSkins,
+        [vehicleId]: skinId,
+      },
+    };
+  }
+  const skin = VEHICLE_SKINS[skinId];
+  if (save.coins < skin.costCoins) return null;
+  return {
+    ...save,
+    coins: save.coins - skin.costCoins,
+    unlockedSkins: [...save.unlockedSkins, skinId],
+    equippedSkins: {
+      ...save.equippedSkins,
+      [vehicleId]: skinId,
+    },
+  };
+}
+
+export function unlockSkinWithGems(
+  save: SaveData,
+  vehicleId: VehicleId,
+  skinId: VehicleSkinId
+): SaveData | null {
+  if (!(skinId in VEHICLE_SKINS)) return null;
+  if (save.unlockedSkins.includes(skinId)) {
+    return {
+      ...save,
+      equippedSkins: {
+        ...save.equippedSkins,
+        [vehicleId]: skinId,
+      },
+    };
+  }
+  const skin = VEHICLE_SKINS[skinId];
+  if (skin.costGems <= 0 || save.gems < skin.costGems) return null;
+  return {
+    ...save,
+    gems: save.gems - skin.costGems,
+    unlockedSkins: [...save.unlockedSkins, skinId],
+    equippedSkins: {
+      ...save.equippedSkins,
+      [vehicleId]: skinId,
+    },
+  };
+}
+
 export function parseSaveData(raw: string | null): SaveData {
   const def = createDefaultSaveData();
   if (!raw) return def;
@@ -1384,6 +1760,30 @@ export function parseSaveData(raw: string | null): SaveData {
           ])
         )
       : ['buggy' as VehicleId];
+
+    const unlockedSkins = Array.isArray(parsed.unlockedSkins)
+      ? Array.from(
+          new Set<VehicleSkinId>([
+            'stock',
+            ...parsed.unlockedSkins.filter((s): s is VehicleSkinId => s in VEHICLE_SKINS),
+          ])
+        )
+      : ['stock' as VehicleSkinId];
+
+    const rawEquippedSkins = (parsed.equippedSkins ?? {}) as Partial<
+      Record<VehicleId, VehicleSkinId>
+    >;
+    const pickEquippedSkin = (vid: VehicleId): VehicleSkinId => {
+      const candidate = rawEquippedSkins[vid];
+      return candidate && unlockedSkins.includes(candidate) ? candidate : 'stock';
+    };
+    const equippedSkins: Record<VehicleId, VehicleSkinId> = {
+      buggy: pickEquippedSkin('buggy'),
+      rally: pickEquippedSkin('rally'),
+      monster: pickEquippedSkin('monster'),
+      desert_beast: pickEquippedSkin('desert_beast'),
+      peak_rocket: pickEquippedSkin('peak_rocket'),
+    };
 
     const unlockedGadgets = Array.isArray(parsed.unlockedGadgets)
       ? Array.from(
@@ -1434,6 +1834,29 @@ export function parseSaveData(raw: string | null): SaveData {
       ? Array.from(new Set(parsed.claimedMilestones.filter((m): m is string => typeof m === 'string')))
       : [];
 
+    const todayKey = getTodayDateKey();
+    const rawMissions = parsed.dailyMissions as Partial<DailyMissionState> | undefined;
+    const dailyMissions: DailyMissionState =
+      rawMissions && typeof rawMissions.dateKey === 'string' && rawMissions.dateKey === todayKey
+        ? {
+            dateKey: rawMissions.dateKey,
+            progress:
+              rawMissions.progress && typeof rawMissions.progress === 'object'
+                ? Object.fromEntries(
+                    Object.entries(rawMissions.progress).map(([k, v]) => [
+                      k,
+                      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0,
+                    ])
+                  )
+                : {},
+            claimedIds: Array.isArray(rawMissions.claimedIds)
+              ? Array.from(
+                  new Set(rawMissions.claimedIds.filter((id): id is string => typeof id === 'string'))
+                )
+              : [],
+          }
+        : createDefaultDailyMissions(todayKey);
+
     const rawSettings = (parsed.settings ?? {}) as Partial<GameSettings>;
     const defaultSettings = createDefaultSettings();
     const graphicsQuality: GraphicsQuality =
@@ -1454,10 +1877,18 @@ export function parseSaveData(raw: string | null): SaveData {
       typeof rawSettings.sfxVolume === 'number' && Number.isFinite(rawSettings.sfxVolume)
         ? Math.max(0, Math.min(1, rawSettings.sfxVolume))
         : defaultSettings.sfxVolume;
+    const musicVolume =
+      typeof rawSettings.musicVolume === 'number' && Number.isFinite(rawSettings.musicVolume)
+        ? Math.max(0, Math.min(1, rawSettings.musicVolume))
+        : defaultSettings.musicVolume;
     const screenShake =
       typeof rawSettings.screenShake === 'boolean'
         ? rawSettings.screenShake
         : defaultSettings.screenShake;
+    const hapticsEnabled =
+      typeof rawSettings.hapticsEnabled === 'boolean'
+        ? rawSettings.hapticsEnabled
+        : defaultSettings.hapticsEnabled;
 
     return {
       coins:
@@ -1499,6 +1930,8 @@ export function parseSaveData(raw: string | null): SaveData {
       completedBiomes,
       selectedVehicle,
       unlockedVehicles,
+      unlockedSkins,
+      equippedSkins,
       upgrades,
       equippedGadget,
       unlockedGadgets,
@@ -1513,13 +1946,16 @@ export function parseSaveData(raw: string | null): SaveData {
         typeof parsed.dailyStreak === 'number' && Number.isFinite(parsed.dailyStreak)
           ? Math.max(0, Math.floor(parsed.dailyStreak))
           : 0,
+      dailyMissions,
       claimedMilestones,
       removeAdsOwned: Boolean(parsed.removeAdsOwned) || hasRemoveAds(),
       muted: Boolean(parsed.muted),
       settings: {
         sfxVolume,
+        musicVolume,
         graphicsQuality,
         screenShake,
+        hapticsEnabled,
         controlSize,
         defaultCamera,
       },

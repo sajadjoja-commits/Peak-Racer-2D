@@ -1,18 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyVehicleSkin,
   BIOMES,
   canClaimDailyReward,
+  claimDailyMission,
   claimDailyReward,
   claimMilestone,
   completeStageAndUnlockNext,
   computeEffectiveStats,
   computePlayerLevel,
   computeVehicleRatings,
+  countClaimableDailyMissions,
   createDefaultSaveData,
   createDefaultUpgrades,
   getBiomeGemUnlockCost,
   getClaimableRewardsCount,
+  getDailyMissionProgress,
+  getDailyMissionsForDate,
   getReviveGemCost,
   getStageStars,
   getUpgradeCost,
@@ -20,14 +25,18 @@ import {
   parseSaveData,
   purchaseUpgrade,
   purchaseUpgradeWithGems,
+  recordRunDailyMissionProgress,
   resetSaveData,
   spendGemsForRevive,
   unlockBiomeWithGems,
   unlockOrEquipGadget,
+  unlockOrEquipSkin,
   unlockOrSelectVehicle,
+  unlockSkinWithGems,
   unlockVehicleWithGems,
   upgradeGadget,
   VEHICLE_ORDER,
+  VEHICLE_SKINS,
   VEHICLES,
 } from './progression';
 import { createStuntTracker, updateStuntTracker } from './stunts';
@@ -250,8 +259,10 @@ test('computePlayerLevel, getStageStars, settings persistence, and resetSaveData
     ...progressed,
     settings: {
       sfxVolume: 0.4,
+      musicVolume: 0.7,
       graphicsQuality: 'medium' as const,
       screenShake: false,
+      hapticsEnabled: false,
       controlSize: 'large' as const,
       defaultCamera: 'cockpit' as const,
     },
@@ -264,14 +275,18 @@ test('computePlayerLevel, getStageStars, settings persistence, and resetSaveData
     JSON.stringify({
       settings: {
         sfxVolume: 4.5,
+        musicVolume: -1,
         graphicsQuality: 'ultra_invalid',
         screenShake: 'nope',
+        hapticsEnabled: 'invalid',
       },
     })
   );
   assert.equal(clamped.settings.sfxVolume, 1);
+  assert.equal(clamped.settings.musicVolume, 0);
   assert.equal(clamped.settings.graphicsQuality, 'high');
   assert.equal(clamped.settings.screenShake, true);
+  assert.equal(clamped.settings.hapticsEnabled, true);
 
   // Reset returns clean defaults
   const reset = resetSaveData();
@@ -279,6 +294,8 @@ test('computePlayerLevel, getStageStars, settings persistence, and resetSaveData
   assert.equal(reset.gems, 3);
   assert.equal(reset.completedBiomes.length, 0);
   assert.equal(reset.settings.graphicsQuality, 'high');
+  assert.equal(reset.settings.musicVolume, 0.45);
+  assert.equal(reset.settings.hapticsEnabled, true);
 });
 
 test('every vehicle has a unique Special Ability perk with distinct stat modifiers and unified 0..100 ratings', () => {
@@ -319,4 +336,73 @@ test('every vehicle has a unique Special Ability perk with distinct stat modifie
   assert.ok(rocketStats.nitroThrust > buggyStats.nitroThrust);
   assert.ok(rocketStats.gliderGravityScale < 0.9);
 });
+
+test('daily missions track run progress, reward coins + gems once, and reset on new calendar day', () => {
+  const dayA = '2026-12-30';
+  const missions = getDailyMissionsForDate(dayA);
+  assert.equal(missions.length, 3);
+
+  const initial = createDefaultSaveData();
+  assert.equal(countClaimableDailyMissions(initial, dayA), 0);
+
+  const bigBaghdadRun = {
+    reason: 'victory' as const,
+    gameMode: 'stages' as const,
+    distance: 1000,
+    isNewBest: true,
+    bestDistance: 1000,
+    coinsEarned: 800,
+    gemsEarned: 1,
+    stuntBonusCoins: 200,
+    flipsCount: 4,
+    bigAirCount: 2,
+    fuelCansCollected: 5,
+    checkpointsPassed: 0,
+    vehicleId: 'buggy' as const,
+    biomeId: 'baghdad' as const,
+    stageCleared: true,
+    completionBonus: 850,
+    completionGems: 2,
+    unlockedNextBiome: null,
+    revivesUsed: 0,
+    reviveGemCost: 1,
+  };
+
+  const progressed = recordRunDailyMissionProgress(initial, bigBaghdadRun, dayA);
+  for (const m of missions) {
+    assert.equal(getDailyMissionProgress(progressed, m, dayA), m.target);
+  }
+  assert.equal(countClaimableDailyMissions(progressed, dayA), 3);
+
+  const first = missions[0];
+  const claimed = claimDailyMission(progressed, first.id, dayA);
+  assert.ok(claimed !== null);
+  assert.equal(claimed.save.coins, progressed.coins + first.rewardCoins);
+  assert.equal(claimed.save.gems, progressed.gems + first.rewardGems);
+  assert.equal(claimDailyMission(claimed.save, first.id, dayA), null);
+  assert.equal(countClaimableDailyMissions(claimed.save, dayA), 2);
+});
+
+test('vehicle paint & decal skins unlock via coins or gems, equip per vehicle, and recolor config', () => {
+  const base = createDefaultSaveData();
+  assert.equal(base.equippedSkins.buggy, 'stock');
+  assert.equal(unlockOrEquipSkin(base, 'buggy', 'crimson_drift'), null, 'insufficient starter coins');
+
+  const rich = { ...base, coins: 2000, gems: 10 };
+  const boughtCoins = unlockOrEquipSkin(rich, 'buggy', 'crimson_drift');
+  assert.ok(boughtCoins !== null);
+  assert.equal(boughtCoins.coins, 2000 - VEHICLE_SKINS.crimson_drift.costCoins);
+  assert.equal(boughtCoins.equippedSkins.buggy, 'crimson_drift');
+  assert.ok(boughtCoins.unlockedSkins.includes('crimson_drift'));
+
+  const recolored = applyVehicleSkin(VEHICLES.buggy, 'crimson_drift');
+  assert.equal(recolored.primaryColor, VEHICLE_SKINS.crimson_drift.primaryColor);
+
+  const boughtGems = unlockSkinWithGems(boughtCoins, 'rally', 'tokyo_cyber');
+  assert.ok(boughtGems !== null);
+  assert.equal(boughtGems.gems, 10 - VEHICLE_SKINS.tokyo_cyber.costGems);
+  assert.equal(boughtGems.equippedSkins.rally, 'tokyo_cyber');
+  assert.equal(boughtGems.equippedSkins.buggy, 'crimson_drift');
+});
+
 

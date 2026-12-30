@@ -1,4 +1,4 @@
-import { BIOMES, computeEffectiveStats, VEHICLES } from './progression';
+import { applyVehicleSkin, BIOMES, computeEffectiveStats, VEHICLES } from './progression';
 import { PIXELS_PER_METER, TerrainWorld, VEHICLE_START_X } from './terrain';
 import { createStuntTracker, StuntTrackerState, updateStuntTracker } from './stunts';
 import type {
@@ -16,6 +16,7 @@ import type {
   VehicleConfig,
   VehicleId,
   VehiclePerkId,
+  VehicleSkinId,
   WeatherKind,
   WheelState,
 } from './types';
@@ -56,6 +57,7 @@ export class GameSimulation {
   readonly biomeConfig: BiomeConfig;
   readonly gameMode: GameMode;
   readonly vehicleId: VehicleId;
+  readonly skinId: VehicleSkinId;
   readonly vehicleConfig: VehicleConfig;
   readonly equippedGadget: GadgetId;
   readonly stats: ReturnType<typeof computeEffectiveStats>;
@@ -128,14 +130,16 @@ export class GameSimulation {
     gadgetLevels: Record<GadgetId, number>,
     seed?: number,
     previousBestMeters = 0,
-    gameMode: GameMode = 'stages'
+    gameMode: GameMode = 'stages',
+    skinId: VehicleSkinId = 'stock'
   ) {
     this.gameMode = gameMode;
     this.terrain = new TerrainWorld(biomeId, seed, gameMode);
     this.biomeConfig = BIOMES[biomeId];
     this.activeWeather = this.biomeConfig.weatherType;
     this.vehicleId = vehicleId;
-    this.vehicleConfig = VEHICLES[vehicleId];
+    this.skinId = skinId;
+    this.vehicleConfig = applyVehicleSkin(VEHICLES[vehicleId], skinId);
     this.equippedGadget = equippedGadget;
     this.stats = computeEffectiveStats(vehicleId, upgrades, equippedGadget, gadgetLevels);
     this.previousBestMeters = Math.max(0, Math.floor(previousBestMeters));

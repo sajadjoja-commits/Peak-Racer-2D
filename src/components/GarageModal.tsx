@@ -11,83 +11,43 @@ import {
   UPGRADE_META,
   UPGRADE_ORDER,
   VEHICLE_ORDER,
+  VEHICLE_SKIN_ORDER,
+  VEHICLE_SKINS,
   VEHICLES,
 } from '../game/progression';
 import { formatCooldownSeconds } from '../game/ads';
 import { renderVehiclePreviewCanvas } from '../game/renderer';
-import type { GadgetId, SaveData, UpgradeKey, VehicleId, VehiclePerkId } from '../game/types';
+import type {
+  GadgetId,
+  SaveData,
+  UpgradeKey,
+  VehicleId,
+  VehicleSkinId,
+} from '../game/types';
 import type { ShopTab } from './ShopModal';
 import { StudioModalBackdrop } from './StudioModalBackdrop';
 
-const UPGRADE_ACCENTS: Record<UpgradeKey, { color: string; bg: string; border: string }> = {
-  engine: { color: '#F59E0B', bg: 'bg-amber-500/15', border: 'border-amber-400/35' },
-  suspension: { color: '#38BDF8', bg: 'bg-sky-500/15', border: 'border-sky-400/35' },
-  tires: { color: '#FB923C', bg: 'bg-orange-500/15', border: 'border-orange-400/35' },
-  fuel: { color: '#22C55E', bg: 'bg-emerald-500/15', border: 'border-emerald-400/35' },
-  awd: { color: '#A855F7', bg: 'bg-purple-500/15', border: 'border-purple-400/35' },
+const UPGRADE_ACCENTS: Record<UpgradeKey, { color: string; border: string }> = {
+  engine: { color: '#F59E0B', border: 'border-amber-400/35' },
+  suspension: { color: '#38BDF8', border: 'border-sky-400/35' },
+  tires: { color: '#FB923C', border: 'border-orange-400/35' },
+  fuel: { color: '#22C55E', border: 'border-emerald-400/35' },
+  awd: { color: '#A855F7', border: 'border-purple-400/35' },
 };
 
-const UpgradeIcon: React.FC<{ type: UpgradeKey }> = ({ type }) => {
-  switch (type) {
-    case 'engine':
-      return (
-        <svg viewBox="0 0 24 24" className="h-5 w-5 text-amber-300" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M7 7h10v10H7zM4 10h3M4 14h3M17 10h3M17 14h3M10 4v3M14 4v3M12 10l-1.5 2.5h3L12 15" />
-        </svg>
-      );
-    case 'suspension':
-      return (
-        <svg viewBox="0 0 24 24" className="h-5 w-5 text-sky-300" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v3m0 12v3M8 6h8M8 18h8M9 8.5l6 2-6 2 6 2-6 2" />
-        </svg>
-      );
-    case 'tires':
-      return (
-        <svg viewBox="0 0 24 24" className="h-5 w-5 text-orange-300" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-          <circle cx="12" cy="12" r="8" />
-          <circle cx="12" cy="12" r="3.5" />
-          <path strokeLinecap="round" d="M12 4v4.5M12 15.5V20M4 12h4.5M15.5 12H20" />
-        </svg>
-      );
-    case 'fuel':
-      return (
-        <svg viewBox="0 0 24 24" className="h-5 w-5 text-emerald-300" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M6 7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v12H6V7zM16 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 1-3 0v-3M9 9h4M10 13l2 3m0-3l-2 3" />
-        </svg>
-      );
-    case 'awd':
-      return (
-        <svg viewBox="0 0 24 24" className="h-5 w-5 text-purple-300" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-          <rect x="4" y="4" width="4" height="6" rx="1" />
-          <rect x="16" y="4" width="4" height="6" rx="1" />
-          <rect x="4" y="14" width="4" height="6" rx="1" />
-          <rect x="16" y="14" width="4" height="6" rx="1" />
-          <path strokeLinecap="round" d="M8 7h8M8 17h8M12 7v10" />
-        </svg>
-      );
-  }
-};
+const MiniVehicleThumb: React.FC<{
+  vehicleId: VehicleId;
+  gadgetId: GadgetId;
+  skinId: VehicleSkinId;
+}> = ({ vehicleId, gadgetId, skinId }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (ref.current) {
+      renderVehiclePreviewCanvas(ref.current, vehicleId, gadgetId, skinId);
+    }
+  }, [vehicleId, gadgetId, skinId]);
 
-const GadgetIcon: React.FC<{ id: GadgetId; color: string }> = ({ id, color }) => {
-  if (id === 'nitro') {
-    return (
-      <svg viewBox="0 0 24 24" className="h-5 w-5" style={{ color }} fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
-      </svg>
-    );
-  }
-  if (id === 'magnet') {
-    return (
-      <svg viewBox="0 0 24 24" className="h-5 w-5" style={{ color }} fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" className="h-5 w-5" style={{ color }} fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M3 12l9-7 9 7-9 3-9-3zM12 15v6" />
-    </svg>
-  );
+  return <canvas ref={ref} className="h-[68px] w-full" aria-label={VEHICLES[vehicleId].name} />;
 };
 
 interface GarageModalProps {
@@ -102,11 +62,13 @@ interface GarageModalProps {
   onPurchaseUpgradeWithGems: (vehicleId: VehicleId, key: UpgradeKey) => void;
   onSelectOrUnlockVehicle: (vehicleId: VehicleId) => void;
   onUnlockVehicleWithGems: (vehicleId: VehicleId) => void;
+  onEquipOrUnlockSkin: (vehicleId: VehicleId, skinId: VehicleSkinId) => void;
+  onUnlockSkinWithGems: (vehicleId: VehicleId, skinId: VehicleSkinId) => void;
   onEquipOrUnlockGadget: (gadgetId: GadgetId) => void;
   onUpgradeGadget: (gadgetId: GadgetId) => void;
 }
 
-type GarageTab = 'upgrades' | 'vehicles' | 'gadgets';
+type GarageTab = 'upgrades' | 'vehicles' | 'skins' | 'gadgets';
 
 export const GarageModal: React.FC<GarageModalProps> = ({
   save,
@@ -120,6 +82,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onPurchaseUpgradeWithGems,
   onSelectOrUnlockVehicle,
   onUnlockVehicleWithGems,
+  onEquipOrUnlockSkin,
+  onUnlockSkinWithGems,
   onEquipOrUnlockGadget,
   onUpgradeGadget,
 }) => {
@@ -127,6 +91,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const selectedVehicleCfg = VEHICLES[save.selectedVehicle];
+  const activeSkinId = save.equippedSkins?.[save.selectedVehicle] ?? 'stock';
+  const activeSkinCfg = VEHICLE_SKINS[activeSkinId];
   const vehicleUpgrades = save.upgrades[save.selectedVehicle];
   const effStats = computeEffectiveStats(
     save.selectedVehicle,
@@ -134,173 +100,90 @@ export const GarageModal: React.FC<GarageModalProps> = ({
     save.equippedGadget,
     save.gadgetLevels
   );
-
-  // Unified 0..100 performance ratings shared with Shop
   const { speedPct, torquePct, gripPct } = computeVehicleRatings(effStats);
-
-  const renderPerkIcon = (perkId: VehiclePerkId) => {
-    switch (perkId) {
-      case 'eco_climber':
-        return (
-          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3c4.5 2 7 6.5 7 11a7 7 0 1 1-14 0c0-4.5 2.5-9 7-11z" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6M9.5 13.5L12 11l2.5 2.5" />
-          </svg>
-        );
-      case 'turbo_landing':
-        return (
-          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="currentColor" aria-hidden="true">
-            <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" />
-          </svg>
-        );
-      case 'terrain_crusher':
-        return (
-          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 18l5-8 4 5 3-4 6 7H3z" />
-          </svg>
-        );
-      case 'gold_rollcage':
-        return (
-          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l7 3v5c0 4.6-3 8.5-7 10-4-1.5-7-5.4-7-10V6l7-3z" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9.5 12l1.8 1.8 3.6-3.8" />
-          </svg>
-        );
-      case 'aero_jet':
-        return (
-          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3c3.5 2.5 5 6.5 5 11l-5 3-5-3c0-4.5 1.5-8.5 5-11z" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M7 13l-4 3 4 1M17 13l4 3-4 1" />
-          </svg>
-        );
-    }
-  };
 
   useEffect(() => {
     if (previewCanvasRef.current) {
       renderVehiclePreviewCanvas(
         previewCanvasRef.current,
         save.selectedVehicle,
-        save.equippedGadget
+        save.equippedGadget,
+        activeSkinId
       );
     }
-  }, [save.selectedVehicle, save.equippedGadget, tab]);
+  }, [save.selectedVehicle, save.equippedGadget, activeSkinId, tab]);
 
   return (
-    <StudioModalBackdrop
-      ariaLabel="الكراج والترقيات"
-      testId="garage-modal"
-      accent="sky"
-    >
-      <div className="carbon-panel racing-modal-enter relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-sky-400/28">
-        {/* Top metallic sky-gold accent bar */}
+    <StudioModalBackdrop ariaLabel="الكراج والترقيات" testId="garage-modal" accent="sky">
+      <div className="carbon-panel racing-modal-enter relative flex h-[92dvh] max-h-[450px] w-full max-w-[880px] flex-col overflow-hidden rounded-2xl border border-sky-400/32 shadow-[0_24px_60px_rgba(0,0,0,0.78)] sm:max-h-[500px]">
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-l from-sky-400 via-cyan-200 to-amber-400"
           aria-hidden="true"
         />
-        {/* Top Bar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-white/10 bg-[#0A1019]/85 px-3 py-2 sm:gap-2 sm:px-5 sm:py-3">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
-            <h2 className="anime-skew rounded-lg border border-sky-400/50 bg-sky-500/18 px-2.5 py-0.5 font-display text-base font-black text-white sm:text-xl lg:text-2xl">
+
+        {/* Compact Top Bar: Currencies + 4 Racing Tabs + Close */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-white/10 bg-[#090F18]/92 px-3 py-1.5 sm:px-4">
+          <div className="flex items-center gap-1.5">
+            <h2 className="anime-skew rounded-md border border-sky-400/55 bg-sky-500/18 px-2 py-0.5 font-display text-sm font-black text-white">
               <span className="anime-unskew block">الكراج</span>
             </h2>
-            {/* Coins Balance */}
-            <div className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-xs font-black text-amber-300 sm:gap-1.5 sm:px-3 sm:py-1 sm:text-sm">
-              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" fill="#D97706" />
-                <circle cx="12" cy="12" r="7.5" fill="#FACC15" />
-              </svg>
+
+            {/* Coins */}
+            <div className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-black text-amber-300">
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
               <span className="font-mono-num" data-testid="garage-coins">
                 {save.coins.toLocaleString()}
               </span>
             </div>
-            {/* Rare Gems Balance + Quick Shop (+) Button */}
-            <div className="flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/12 py-0.5 pl-1 pr-2 text-xs font-black text-cyan-300 sm:gap-1.5 sm:py-1 sm:pl-1.5 sm:pr-3 sm:text-sm">
-              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
-                <polygon points="12,2 21,9.5 12,22 3,9.5" fill="#06B6D4" />
-                <polygon points="12,2 17,9.5 12,22 7,9.5" fill="#67E8F9" opacity="0.88" />
-              </svg>
+
+            {/* Gems + Quick Shop */}
+            <div className="flex items-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-500/12 py-0.5 pl-1 pr-2 text-[11px] font-black text-cyan-200">
               <span className="font-mono-num" data-testid="garage-gems">
-                {save.gems.toLocaleString()}
+                ♦ {save.gems.toLocaleString()}
               </span>
               <button
                 type="button"
                 data-testid="garage-gems-plus-btn"
                 onClick={() => onOpenShop('gems')}
-                aria-label="شراء جواهر من المتجر"
-                title="شراء جواهر"
-                className="mr-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-cyan-400 to-sky-500 text-xs font-black leading-none text-slate-950 transition-all hover:brightness-110 active:scale-95 sm:h-6 sm:w-6 sm:text-sm"
+                aria-label="شراء جواهر"
+                className="flex h-4 w-4 items-center justify-center rounded bg-cyan-400 text-[11px] font-black leading-none text-slate-950 active:scale-95"
               >
                 +
               </button>
             </div>
-            {/* Garage Quick Shop Button */}
+
+            {/* Free Gem Ad Mini Chip */}
             <button
               type="button"
-              data-testid="garage-open-shop-btn"
-              onClick={() => onOpenShop('gems')}
-              title="المتجر"
-              className="flex h-7 items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/16 px-2 text-[11px] font-black text-amber-200 transition-all hover:border-amber-300 hover:bg-amber-500/26 active:scale-95 sm:h-8 sm:gap-1.5 sm:px-2.5 sm:text-xs"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                className="h-3.5 w-3.5 shrink-0 text-amber-300"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                aria-hidden="true"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 7h12l1 13H5L6 7z" />
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 7V6a3 3 0 0 1 6 0v1" />
-              </svg>
-              <span className="hidden whitespace-nowrap md:inline">المتجر</span>
-            </button>
-            {/* Optional Free Gem Rewarded Ad Button */}
-            <button
-              type="button"
-              data-testid="garage-free-gem-ad-btn"
+              data-testid="garage-free-gem-btn"
               disabled={adBusy || freeGemCooldownMs > 0}
               onClick={onWatchFreeGemAd}
-              title="شاهد إعلاناً للحصول على جوهرة مجانية"
-              className={`flex h-7 items-center gap-1 rounded-xl border px-2 text-[11px] font-black transition-all active:scale-95 sm:h-8 sm:gap-1.5 sm:px-2.5 sm:text-xs ${
+              className={`hidden items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-black transition-all active:scale-95 md:flex ${
                 freeGemCooldownMs > 0
-                  ? 'cursor-not-allowed border-white/10 bg-slate-800/70 text-slate-400'
-                  : 'border-emerald-400/55 bg-emerald-500/18 text-emerald-200 hover:border-emerald-300 hover:bg-emerald-500/28'
+                  ? 'cursor-not-allowed border-white/10 text-slate-500'
+                  : 'border-emerald-400/55 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
               }`}
             >
-              <svg
-                viewBox="0 0 24 24"
-                className={`h-3.5 w-3.5 shrink-0 ${freeGemCooldownMs > 0 ? 'text-slate-400' : 'text-emerald-300'}`}
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l11.1-6.86a1 1 0 0 0 0-1.7L9.53 4.29A1 1 0 0 0 8 5.14z" />
-              </svg>
-              <span className="whitespace-nowrap">
-                {freeGemCooldownMs > 0 ? (
-                  <span className="font-mono-num" dir="ltr">
-                    {formatCooldownSeconds(freeGemCooldownMs)}
-                  </span>
-                ) : (
-                  <>
-                    <span className="hidden lg:inline">جوهرة مجانية</span>
-                    <span className="lg:hidden">+1 جوهرة</span>
-                  </>
-                )}
-              </span>
+              {freeGemCooldownMs > 0 ? (
+                <span className="font-mono-num" dir="ltr">
+                  {formatCooldownSeconds(freeGemCooldownMs)}
+                </span>
+              ) : (
+                <span>+1 ♦ إعلان</span>
+              )}
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Segmented Tab Switcher */}
+          <div className="flex items-center gap-1.5">
             <div
-              className="flex items-center gap-0.5 rounded-xl border border-white/12 bg-[#080C12] p-0.5 sm:gap-1 sm:p-1"
+              className="flex items-center gap-0.5 rounded-xl border border-white/12 bg-[#070B12] p-0.5"
               role="tablist"
             >
               {(
                 [
                   ['upgrades', 'الترقيات'],
                   ['vehicles', 'المركبات'],
+                  ['skins', 'الألوان'],
                   ['gadgets', 'المعدات'],
                 ] as const
               ).map(([id, label]) => (
@@ -308,11 +191,12 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   key={id}
                   type="button"
                   role="tab"
+                  data-testid={`garage-tab-${id}`}
                   aria-selected={tab === id}
                   onClick={() => setTab(id)}
-                  className={`min-h-[28px] whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-black transition-all active:scale-95 sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
+                  className={`min-h-[26px] whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-black transition-all active:scale-95 sm:px-2.5 sm:text-[11px] ${
                     tab === id
-                      ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow'
+                      ? 'bg-gradient-to-l from-sky-400 to-blue-500 text-slate-950 shadow'
                       : 'text-slate-300 hover:bg-white/6 hover:text-white'
                   }`}
                 >
@@ -323,527 +207,500 @@ export const GarageModal: React.FC<GarageModalProps> = ({
 
             <button
               type="button"
+              data-testid="garage-close-btn"
               onClick={onClose}
               aria-label="إغلاق الكراج"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 transition-all hover:border-amber-400/50 hover:text-white active:scale-95 sm:h-9 sm:w-9"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/6 text-slate-200 transition-all hover:border-sky-400/60 hover:text-white active:scale-95"
             >
-              <svg
-                viewBox="0 0 24 24"
-                className="h-4.5 w-4.5 sm:h-5 sm:w-5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                aria-hidden="true"
-              >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6L6 18" />
               </svg>
             </button>
           </div>
         </div>
 
-        {/* Scrollable Showroom + Tab Body so short landscape screens always have room for cards */}
-        <div className="modal-scroll flex-1 overflow-y-auto">
-        {/* Glowing Spotlight Turntable Vehicle Showroom Pedestal */}
-        <div className="garage-spotlight-stage relative flex flex-col items-center justify-between gap-2.5 overflow-hidden border-b border-white/10 px-3.5 py-2.5 sm:flex-row sm:gap-4 sm:px-5 sm:py-3.5">
-          {/* Top spotlight fixture flare */}
-          <div
-            className="pointer-events-none absolute left-1/2 top-0 h-1 w-44 -translate-x-1/2 rounded-b-full bg-gradient-to-r from-transparent via-sky-300/80 to-transparent shadow-[0_0_24px_rgba(56,189,248,0.8)]"
-            aria-hidden="true"
-          />
-
-          <div className="flex flex-col items-center gap-3 sm:flex-row">
-            {/* Illuminated Turntable Pedestal + Live Vehicle Canvas */}
-            <div className="relative flex flex-col items-center">
-              <div className="relative overflow-hidden rounded-2xl border border-sky-400/30 bg-[#080E18]/90 px-2 pb-1.5 pt-1 shadow-[0_14px_34px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(125,211,252,0.22)]">
-                {/* Volumetric overhead cone glow */}
-                <div
-                  className="pointer-events-none absolute inset-x-4 top-0 h-12 bg-gradient-to-b from-sky-400/20 via-amber-400/8 to-transparent"
-                  aria-hidden="true"
-                />
-                <canvas
-                  ref={previewCanvasRef}
-                  className="relative z-10 h-[84px] w-[190px] shrink-0 sm:h-[96px] sm:w-[220px] lg:h-[114px] lg:w-[258px]"
-                  aria-label={`معاينة ${selectedVehicleCfg.name}`}
-                />
-                {/* Glowing Elliptical Turntable Floor Ring */}
-                <div
-                  className="turntable-ring pointer-events-none absolute bottom-1.5 left-1/2 h-5 w-[86%] -translate-x-1/2 rounded-[50%] border border-amber-300/45 shadow-[0_0_18px_rgba(245,158,11,0.35)]"
-                  aria-hidden="true"
-                />
-                <div
-                  className="pointer-events-none absolute bottom-1 left-1/2 h-2 w-[72%] -translate-x-1/2 rounded-[50%] border border-sky-300/35"
-                  aria-hidden="true"
-                />
-              </div>
-            </div>
-
-            <div className="text-center sm:text-right">
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                <span className="font-display text-2xl font-black text-white">
+        {/* Split-Screen Racing Showroom Body (ZERO full-page vertical scroll!) */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-hidden p-2.5 sm:grid-cols-[208px_1fr] md:grid-cols-[232px_1fr]">
+          {/* RIGHT PANE (RTL col 1): Spotlight Vehicle Stage + Stats + Launch CTA */}
+          <aside className="carbon-subcard flex flex-col justify-between rounded-xl border border-sky-400/25 bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.16),rgba(8,13,22,0.96)_72%)] p-2.5">
+            <div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="truncate font-display text-sm font-black text-white">
                   {selectedVehicleCfg.name}
                 </span>
-                <span
-                  className="rounded-md border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-extrabold text-sky-200"
-                >
-                  {GADGETS[save.equippedGadget].shortLabel} م.{save.gadgetLevels[save.equippedGadget]}
+                <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-black text-sky-200">
+                  {activeSkinCfg.name}
                 </span>
               </div>
-              <p className="mt-1 max-w-sm text-xs text-slate-300 sm:text-sm">
-                {selectedVehicleCfg.tagline}
-              </p>
 
-              {/* Active Vehicle Special Ability Strip */}
+              {/* Live Vehicle Canvas Stage */}
+              <div className="my-1 flex items-center justify-center rounded-lg border border-white/8 bg-[#070C14]/70 px-1 py-0.5">
+                <canvas
+                  ref={previewCanvasRef}
+                  className="h-[86px] w-full sm:h-[98px]"
+                  aria-label={selectedVehicleCfg.name}
+                />
+              </div>
+
+              {/* Signature Perk Micro Pill */}
               <div
-                data-testid="garage-active-perk"
-                className="mt-2 inline-flex max-w-md items-center gap-2 rounded-xl border px-2.5 py-1 text-right text-[11px]"
+                className="mb-2 flex items-center gap-1 rounded-md border px-2 py-0.5 text-[9px] font-black"
                 style={{
                   borderColor: `${selectedVehicleCfg.perk.accentColor}55`,
-                  backgroundColor: `${selectedVehicleCfg.perk.accentColor}16`,
+                  backgroundColor: `${selectedVehicleCfg.perk.accentColor}18`,
+                  color: selectedVehicleCfg.perk.accentColor,
                 }}
               >
-                <span style={{ color: selectedVehicleCfg.perk.accentColor }}>
-                  {renderPerkIcon(selectedVehicleCfg.perk.id)}
-                </span>
-                <span className="font-black text-white">{selectedVehicleCfg.perk.name}:</span>
-                <span className="text-slate-200">{selectedVehicleCfg.perk.shortLabel}</span>
+                <span>★</span>
+                <span className="truncate">{selectedVehicleCfg.perk.name}</span>
               </div>
 
-              {/* Compact Live Performance Bars */}
-              <div className="mt-2.5 grid grid-cols-3 gap-2.5 text-[10px] font-bold text-slate-300">
-                <div>
-                  <div className="mb-1 flex justify-between">
-                    <span>السرعة</span>
-                    <span className="font-mono-num text-amber-300">{speedPct}%</span>
+              {/* 3 Slim Stat Bars */}
+              <div className="space-y-1.5">
+                {(
+                  [
+                    ['السرعة', speedPct, 'from-amber-400 to-yellow-300'],
+                    ['العزم', torquePct, 'from-orange-400 to-amber-300'],
+                    ['الثبات', gripPct, 'from-emerald-400 to-teal-300'],
+                  ] as const
+                ).map(([label, pct, grad]) => (
+                  <div key={label} className="flex items-center gap-1.5 text-[10px]">
+                    <span className="w-10 shrink-0 font-bold text-slate-300">{label}</span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-l ${grad}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="w-7 text-left font-mono-num text-[9px] font-black text-slate-200">
+                      {pct}%
+                    </span>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-l from-amber-300 to-orange-500"
-                      style={{ width: `${speedPct}%` }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between">
-                    <span>العزم</span>
-                    <span className="font-mono-num text-sky-300">{torquePct}%</span>
-                  </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-l from-sky-300 to-blue-500"
-                      style={{ width: `${torquePct}%` }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between">
-                    <span>التماسك</span>
-                    <span className="font-mono-num text-emerald-300">{gripPct}%</span>
-                  </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-l from-emerald-300 to-emerald-500"
-                      style={{ width: `${gripPct}%` }}
-                    />
-                  </div>
-                </div>
+                ))}
               </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={onDriveNow}
-            className="inline-flex min-h-[46px] items-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-l from-amber-300 via-amber-500 to-orange-500 px-7 py-2.5 font-display text-lg font-black text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.38)] transition-all hover:brightness-105 active:scale-95"
-          >
-            انطلق الآن
-          </button>
-        </div>
+            {/* Instant Launch CTA */}
+            <button
+              type="button"
+              data-testid="garage-drive-btn"
+              onClick={onDriveNow}
+              className="btn-racing-primary mt-2 flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-black text-slate-950 shadow-lg transition-all active:scale-95 sm:text-sm"
+            >
+              <span>انطلق للسباق</span>
+              <span>◀</span>
+            </button>
+          </aside>
 
-        {/* Tab Body */}
-        <div className="p-4 sm:p-5">
-          {tab === 'upgrades' && (
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-              {UPGRADE_ORDER.map((key, idx) => {
-                const meta = UPGRADE_META[key];
-                const accent = UPGRADE_ACCENTS[key];
-                const level = vehicleUpgrades[key];
-                const isMax = level >= MAX_UPGRADE_LEVEL;
-                const cost = getUpgradeCost(key, level);
-                const gemCost = getUpgradeGemCost(level);
-                const canAffordCoins = !isMax && save.coins >= cost;
-                const canAffordGems = !isMax && save.gems >= gemCost;
+          {/* LEFT PANE (RTL col 2): Compact Horizontal / Grid Racing Cards */}
+          <div className="modal-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+            {/* TAB 1: UPGRADES (Compact 2/3-Column Racing Tiles) */}
+            {tab === 'upgrades' && (
+              <div className="grid h-full grid-cols-2 gap-2 sm:grid-cols-3">
+                {UPGRADE_ORDER.map((key) => {
+                  const meta = UPGRADE_META[key];
+                  const accent = UPGRADE_ACCENTS[key];
+                  const level = vehicleUpgrades[key];
+                  const isMax = level >= MAX_UPGRADE_LEVEL;
+                  const coinCost = getUpgradeCost(key, level);
+                  const gemCost = getUpgradeGemCost(level);
+                  const canCoins = !isMax && save.coins >= coinCost;
+                  const canGems = !isMax && save.gems >= gemCost;
 
-                return (
-                  <div
-                    key={key}
-                    style={{ animationDelay: `${idx * 45}ms` }}
-                    className="carbon-subcard card-stagger relative flex flex-col justify-between gap-3 overflow-hidden rounded-2xl border border-white/12 p-4"
-                  >
+                  return (
                     <div
-                      className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px]"
-                      style={{
-                        background: `linear-gradient(90deg, transparent, ${accent.color}, transparent)`,
-                      }}
-                      aria-hidden="true"
-                    />
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${accent.border} ${accent.bg}`}
-                        >
-                          <UpgradeIcon type={key} />
-                        </div>
-                        <div>
-                          <h3 className="font-display text-xl font-black leading-tight text-white">
+                      key={key}
+                      data-testid={`upgrade-card-${key}`}
+                      className={`carbon-subcard flex flex-col justify-between rounded-xl border p-2.5 ${accent.border}`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-display text-xs font-black text-white">
                             {meta.label}
-                          </h3>
-                          <p className="mt-0.5 text-xs text-slate-400">{meta.shortDesc}</p>
+                          </span>
+                          <span
+                            className="font-mono-num rounded bg-white/8 px-1.5 py-0.5 text-[10px] font-black"
+                            style={{ color: accent.color }}
+                            dir="ltr"
+                          >
+                            {level}/{MAX_UPGRADE_LEVEL}
+                          </span>
+                        </div>
+
+                        {/* Segmented 10-step level meter */}
+                        <div className="mt-2 grid grid-cols-10 gap-0.5" dir="ltr">
+                          {Array.from({ length: MAX_UPGRADE_LEVEL }).map((_, idx) => (
+                            <span
+                              key={idx}
+                              className="h-1.5 rounded-[2px]"
+                              style={{
+                                backgroundColor: idx < level ? accent.color : 'rgba(51,65,85,0.75)',
+                              }}
+                            />
+                          ))}
                         </div>
                       </div>
-                      <span
-                        className="font-mono-num shrink-0 rounded-lg border border-amber-400/25 bg-amber-500/12 px-2 py-0.5 text-xs font-black text-amber-300"
-                        dir="ltr"
-                        data-testid={`upgrade-level-${key}`}
-                      >
-                        {level}/{MAX_UPGRADE_LEVEL}
-                      </span>
-                    </div>
 
-                    {/* Sleek 10-Segment Glowing Level Progress Bar */}
-                    <div className="grid grid-cols-10 gap-1" aria-hidden="true">
-                      {Array.from({ length: MAX_UPGRADE_LEVEL }).map((_, idx) => {
-                        const filled = idx < level;
-                        return (
-                          <div
-                            key={idx}
-                            className={`h-2.5 rounded-sm transition-colors ${
-                              filled
-                                ? 'bg-gradient-to-t from-amber-500 to-yellow-300 shadow-[0_0_8px_rgba(251,191,36,0.45)]'
-                                : 'bg-slate-800/90 ring-1 ring-white/5'
+                      {isMax ? (
+                        <div className="mt-2.5 flex min-h-[30px] items-center justify-center rounded-lg border border-emerald-400/40 bg-emerald-500/15 text-[11px] font-black text-emerald-300">
+                          أقصى مستوى ★
+                        </div>
+                      ) : (
+                        <div className="mt-2.5 flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-testid={`upgrade-btn-${key}`}
+                            disabled={!canCoins}
+                            onClick={() => onPurchaseUpgrade(save.selectedVehicle, key)}
+                            className={`min-h-[30px] flex-1 rounded-lg px-2 py-1 font-mono-num text-[11px] font-black transition-all active:scale-95 ${
+                              canCoins
+                                ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow'
+                                : 'cursor-not-allowed bg-slate-800/85 text-slate-500'
                             }`}
-                          />
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        data-testid={`upgrade-btn-${key}`}
-                        disabled={!canAffordCoins}
-                        onClick={() => onPurchaseUpgrade(save.selectedVehicle, key)}
-                        className={`min-h-[42px] flex-1 rounded-xl px-3 py-2 text-xs font-black transition-all active:scale-95 sm:text-sm ${
-                          isMax
-                            ? 'cursor-default border border-emerald-400/35 bg-emerald-500/18 text-emerald-300'
-                            : canAffordCoins
-                              ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 shadow hover:brightness-105'
-                              : 'cursor-not-allowed bg-slate-800/90 text-slate-400'
-                        }`}
-                      >
-                        {isMax
-                          ? 'الحد الأقصى ✓'
-                          : `ترقية · ${cost.toLocaleString()} عملة`}
-                      </button>
-
-                      {!isMax && (
-                        <button
-                          type="button"
-                          data-testid={`upgrade-gem-btn-${key}`}
-                          disabled={!canAffordGems}
-                          onClick={() => onPurchaseUpgradeWithGems(save.selectedVehicle, key)}
-                          title={`ترقية باستخدام ${gemCost} جوهرة`}
-                          className={`flex min-h-[42px] shrink-0 items-center gap-1 rounded-xl border px-3 py-2 text-xs font-black transition-all active:scale-95 ${
-                            canAffordGems
-                              ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/35'
-                              : 'cursor-not-allowed border-white/10 bg-slate-800/80 text-slate-500'
-                          }`}
-                        >
-                          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
-                            <polygon points="12,2 21,9.5 12,22 3,9.5" fill="currentColor" />
-                          </svg>
-                          <span className="font-mono-num">{gemCost}</span>
-                          <span>جوهرة</span>
-                        </button>
+                          >
+                            {coinCost} عملة
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`upgrade-gem-btn-${key}`}
+                            disabled={!canGems}
+                            onClick={() => onPurchaseUpgradeWithGems(save.selectedVehicle, key)}
+                            title="ترقية فورية بالجواهر"
+                            className={`min-h-[30px] shrink-0 rounded-lg px-2 py-1 font-mono-num text-[10px] font-black transition-all active:scale-95 ${
+                              canGems
+                                ? 'border border-cyan-300/60 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30'
+                                : 'cursor-not-allowed border border-white/10 bg-slate-800/70 text-slate-500'
+                            }`}
+                          >
+                            {gemCost}♦
+                          </button>
+                        </div>
                       )}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
 
-          {tab === 'vehicles' && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {VEHICLE_ORDER.map((vid, idx) => {
-                const v = VEHICLES[vid];
-                const unlocked = save.unlockedVehicles.includes(vid);
-                const selected = save.selectedVehicle === vid;
-                const canBuyCoins = !unlocked && save.coins >= v.cost;
-                const canBuyGems = !unlocked && v.gemCost > 0 && save.gems >= v.gemCost;
+            {/* TAB 2: VEHICLES (Horizontal Snap-Scrolling Car Cards) */}
+            {tab === 'vehicles' && (
+              <div className="modal-scroll flex h-full snap-x snap-mandatory items-center gap-2.5 overflow-x-auto pb-1">
+                {VEHICLE_ORDER.map((vid) => {
+                  const v = VEHICLES[vid];
+                  const owned = save.unlockedVehicles.includes(vid);
+                  const selected = save.selectedVehicle === vid;
+                  const canCoins = !owned && !v.exclusiveTier && save.coins >= v.cost;
+                  const canGems = !owned && v.exclusiveTier !== 'pro_bundle' && save.gems >= v.gemCost;
+                  const vSkin = save.equippedSkins?.[vid] ?? 'stock';
 
-                return (
-                  <div
-                    key={vid}
-                    style={{ animationDelay: `${idx * 55}ms` }}
-                    className={`carbon-subcard card-stagger relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl border p-4 transition-all ${
-                      selected
-                        ? 'border-amber-400 shadow-[0_0_24px_rgba(245,158,11,0.24)]'
-                        : 'border-white/12 hover:border-sky-400/45'
-                    }`}
-                  >
+                  return (
                     <div
-                      className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
-                      style={{
-                        background: `linear-gradient(90deg, transparent, ${v.primaryColor}, transparent)`,
+                      key={vid}
+                      data-testid={`vehicle-card-${vid}`}
+                      onClick={() => {
+                        if (owned) onSelectOrUnlockVehicle(vid);
                       }}
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-display text-xl font-black text-white">
-                          {v.name}
-                        </h3>
-                        <span
-                          className="h-4 w-4 rounded-full border-2 border-white/40 shadow"
-                          style={{ backgroundColor: v.primaryColor }}
-                          aria-hidden="true"
-                        />
-                      </div>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                        {v.tagline}
-                      </p>
+                      className={`carbon-subcard flex w-[178px] shrink-0 snap-center flex-col justify-between rounded-xl border p-2.5 transition-all ${
+                        selected
+                          ? 'border-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.28)]'
+                          : owned
+                            ? 'cursor-pointer border-white/14 hover:border-sky-400/55'
+                            : 'border-white/10'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate font-display text-xs font-black text-white">
+                            {v.name}
+                          </span>
+                          {v.exclusiveTier && (
+                            <span className="rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black text-slate-950">
+                              PRO
+                            </span>
+                          )}
+                        </div>
 
-                      {/* Vehicle Unique Special Ability Card */}
-                      <div
-                        data-testid={`vehicle-perk-${vid}`}
-                        className="mt-3 rounded-xl border px-3 py-2"
-                        style={{
-                          borderColor: `${v.perk.accentColor}48`,
-                          backgroundColor: `${v.perk.accentColor}14`,
-                        }}
-                      >
+                        <div className="my-1.5 rounded-lg border border-white/8 bg-[#070C14]/80 px-1">
+                          <MiniVehicleThumb vehicleId={vid} gadgetId={save.equippedGadget} skinId={vSkin} />
+                        </div>
+
                         <div
-                          className="flex items-center gap-1.5 text-xs font-black"
+                          className="truncate text-[10px] font-extrabold"
                           style={{ color: v.perk.accentColor }}
                         >
-                          {renderPerkIcon(v.perk.id)}
-                          <span>ميزة خاصة: {v.perk.name}</span>
+                          ★ {v.perk.name}
                         </div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-200/90">
-                          {v.perk.description}
+                      </div>
+
+                      <div className="mt-2.5 space-y-1">
+                        {owned ? (
+                          <button
+                            type="button"
+                            data-testid={`select-vehicle-${vid}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectOrUnlockVehicle(vid);
+                            }}
+                            className={`min-h-[30px] w-full rounded-lg px-2 py-1 text-[11px] font-black transition-all active:scale-95 ${
+                              selected
+                                ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950'
+                                : 'border border-white/15 bg-white/10 text-white hover:bg-white/18'
+                            }`}
+                          >
+                            {selected ? 'مختارة ✓' : 'اختيار المركبة'}
+                          </button>
+                        ) : v.exclusiveTier === 'pro_bundle' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenShop('bundles');
+                            }}
+                            className="min-h-[30px] w-full rounded-lg bg-gradient-to-l from-amber-400 to-orange-400 px-2 py-1 text-[11px] font-black text-slate-950 active:scale-95"
+                          >
+                            حزمة المتجر ★
+                          </button>
+                        ) : (
+                          <div className="flex gap-1">
+                            {!v.exclusiveTier && (
+                              <button
+                                type="button"
+                                data-testid={`buy-vehicle-${vid}`}
+                                disabled={!canCoins}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectOrUnlockVehicle(vid);
+                                }}
+                                className={`min-h-[30px] flex-1 rounded-lg px-1.5 py-1 font-mono-num text-[10px] font-black active:scale-95 ${
+                                  canCoins
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                                }`}
+                              >
+                                {v.cost}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid={`buy-vehicle-gems-${vid}`}
+                              disabled={!canGems}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUnlockVehicleWithGems(vid);
+                              }}
+                              className={`min-h-[30px] flex-1 rounded-lg px-1.5 py-1 font-mono-num text-[10px] font-black active:scale-95 ${
+                                canGems
+                                  ? 'bg-cyan-400 text-slate-950'
+                                  : 'cursor-not-allowed border border-white/10 bg-slate-800 text-slate-500'
+                              }`}
+                            >
+                              {v.gemCost} ♦
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* TAB 3: PAINT & DECALS SKINS (NEW FEATURE #4!) */}
+            {tab === 'skins' && (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {VEHICLE_SKIN_ORDER.map((skinId) => {
+                  const skin = VEHICLE_SKINS[skinId];
+                  const owned = save.unlockedSkins.includes(skinId);
+                  const equipped = activeSkinId === skinId;
+                  const canCoins = !owned && save.coins >= skin.costCoins;
+                  const canGems = !owned && skin.costGems > 0 && save.gems >= skin.costGems;
+                  const swatchPrimary = skin.primaryColor ?? selectedVehicleCfg.primaryColor;
+                  const swatchAccent = skin.accentColor ?? selectedVehicleCfg.accentColor;
+
+                  return (
+                    <div
+                      key={skinId}
+                      data-testid={`skin-card-${skinId}`}
+                      onClick={() => {
+                        if (owned) onEquipOrUnlockSkin(save.selectedVehicle, skinId);
+                      }}
+                      className={`carbon-subcard flex flex-col justify-between rounded-xl border p-2.5 transition-all ${
+                        equipped
+                          ? 'border-amber-400 shadow-[0_0_18px_rgba(245,158,11,0.28)]'
+                          : owned
+                            ? 'cursor-pointer border-white/14 hover:border-sky-400/55'
+                            : 'border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        {/* Dual-Tone Metallic Paint Swatch */}
+                        <div
+                          className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/25 shadow-inner"
+                          style={{
+                            background: `linear-gradient(135deg, ${swatchPrimary} 0%, ${swatchPrimary} 56%, ${swatchAccent} 56%, ${swatchAccent} 100%)`,
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate font-display text-xs font-black text-white">
+                            {skin.name}
+                          </div>
+                          <div className="text-[9px] font-bold text-slate-400">
+                            {skin.decalLabel}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5">
+                        {owned ? (
+                          <button
+                            type="button"
+                            data-testid={`equip-skin-${skinId}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEquipOrUnlockSkin(save.selectedVehicle, skinId);
+                            }}
+                            className={`min-h-[28px] w-full rounded-lg px-2 py-1 text-[10px] font-black transition-all active:scale-95 ${
+                              equipped
+                                ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950'
+                                : 'border border-white/14 bg-white/10 text-white hover:bg-white/18'
+                            }`}
+                          >
+                            {equipped ? 'مُطبّق ✓' : 'تطبيق الطلاء'}
+                          </button>
+                        ) : (
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              data-testid={`buy-skin-coins-${skinId}`}
+                              disabled={!canCoins}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onEquipOrUnlockSkin(save.selectedVehicle, skinId);
+                              }}
+                              className={`min-h-[28px] flex-1 rounded-lg px-1.5 py-1 font-mono-num text-[10px] font-black active:scale-95 ${
+                                canCoins
+                                  ? 'bg-amber-400 text-slate-950'
+                                  : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                              }`}
+                            >
+                              {skin.costCoins}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`buy-skin-gems-${skinId}`}
+                              disabled={!canGems}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUnlockSkinWithGems(save.selectedVehicle, skinId);
+                              }}
+                              className={`min-h-[28px] shrink-0 rounded-lg px-2 py-1 font-mono-num text-[10px] font-black active:scale-95 ${
+                                canGems
+                                  ? 'bg-cyan-400 text-slate-950'
+                                  : 'cursor-not-allowed border border-white/10 bg-slate-800 text-slate-500'
+                              }`}
+                            >
+                              {skin.costGems}♦
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* TAB 4: GADGETS (3 Side-by-Side Racing Equipment Cards) */}
+            {tab === 'gadgets' && (
+              <div className="grid h-full grid-cols-1 gap-2 sm:grid-cols-3">
+                {GADGET_ORDER.map((gid) => {
+                  const g = GADGETS[gid];
+                  const owned = save.unlockedGadgets.includes(gid);
+                  const equipped = save.equippedGadget === gid;
+                  const level = save.gadgetLevels[gid] ?? 1;
+                  const isMax = level >= g.maxLevel;
+                  const upgCost = getGadgetUpgradeCost(gid, level);
+                  const canUnlock = !owned && save.coins >= g.unlockCost;
+                  const canUpgrade = owned && !isMax && save.coins >= upgCost;
+
+                  return (
+                    <div
+                      key={gid}
+                      data-testid={`gadget-card-${gid}`}
+                      className={`carbon-subcard flex flex-col justify-between rounded-xl border p-3 ${
+                        equipped
+                          ? 'border-amber-400 shadow-[0_0_18px_rgba(245,158,11,0.22)]'
+                          : 'border-white/12'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-display text-sm font-black text-white">
+                            {g.name}
+                          </span>
+                          <span
+                            className="font-mono-num rounded bg-white/8 px-1.5 py-0.5 text-[10px] font-black"
+                            style={{ color: g.accentColor }}
+                            dir="ltr"
+                          >
+                            Lv.{level}/{g.maxLevel}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 line-clamp-3 text-[10px] leading-relaxed text-slate-300">
+                          {g.description}
                         </p>
                       </div>
 
-                      {/* Clean numeric spec readout */}
-                      <div className="mt-3 space-y-2 rounded-xl border border-white/8 bg-[#0A111A] p-3 text-xs">
-                        <div className="flex justify-between text-slate-300">
-                          <span>السرعة القصوى</span>
-                          <span className="font-mono-num font-bold text-amber-300" dir="ltr">
-                            {Math.round((v.baseMaxSpeed / 20) * 3.6)} KM/H
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-slate-300">
-                          <span>حجم الإطارات</span>
-                          <span className="font-bold text-white">
-                            {v.rearWheelRadius >= 28
-                              ? 'عملاقة XL'
-                              : v.rearWheelRadius >= 22
-                                ? 'طرق وعرة'
-                                : 'رياضية'}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-slate-300">
-                          <span>سعة الوقود</span>
-                          <span className="font-mono-num font-bold text-sky-300">
-                            {v.baseFuelSeconds} ثانية
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                      {!unlocked && v.exclusiveTier === 'pro_bundle' ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenShop('bundles')}
-                          className="min-h-[42px] w-full rounded-xl bg-gradient-to-l from-amber-300 via-amber-400 to-orange-400 px-4 py-2 text-xs font-black text-slate-950 transition-all hover:brightness-105 active:scale-95 sm:text-sm"
-                        >
-                          حزمة PRO في المتجر · $3.99
-                        </button>
-                      ) : !unlocked && v.exclusiveTier === 'pro_gems' ? (
-                        <button
-                          type="button"
-                          onClick={() => (canBuyGems ? onUnlockVehicleWithGems(vid) : onOpenShop('bundles'))}
-                          className={`min-h-[42px] w-full rounded-xl px-4 py-2 text-xs font-black transition-all active:scale-95 sm:text-sm ${
-                            canBuyGems
-                              ? 'bg-gradient-to-l from-cyan-300 via-sky-400 to-blue-500 text-slate-950 hover:brightness-105'
-                              : 'border border-cyan-400/40 bg-cyan-500/14 text-cyan-200 hover:bg-cyan-500/24'
-                          }`}
-                        >
-                          {canBuyGems
-                            ? `فتح فوري · ${v.gemCost} جوهرة`
-                            : `حصري في المتجر · ${v.gemCost} جوهرة`}
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            disabled={!unlocked && !canBuyCoins}
-                            onClick={() => onSelectOrUnlockVehicle(vid)}
-                            className={`min-h-[42px] w-full rounded-xl px-4 py-2 text-xs font-black transition-all active:scale-95 sm:text-sm ${
-                              selected
-                                ? 'border border-emerald-400/45 bg-emerald-500/20 text-emerald-300'
-                                : unlocked
-                                  ? 'bg-white/12 text-white hover:bg-white/20'
-                                  : canBuyCoins
-                                    ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 hover:brightness-105'
-                                    : 'cursor-not-allowed bg-slate-800 text-slate-400'
-                            }`}
-                          >
-                            {selected
-                              ? 'محددة حالياً ✓'
-                              : unlocked
-                                ? `اختيار ${v.name}`
-                                : `شراء · ${v.cost.toLocaleString()} عملة`}
-                          </button>
-
-                          {!unlocked && v.gemCost > 0 && (
+                      <div className="mt-3 space-y-1.5">
+                        {owned ? (
+                          <>
                             <button
                               type="button"
-                              data-testid={`unlock-vehicle-gem-btn-${vid}`}
-                              disabled={!canBuyGems}
-                              onClick={() => onUnlockVehicleWithGems(vid)}
-                              className={`flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition-all active:scale-95 ${
-                                canBuyGems
-                                  ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30'
-                                  : 'cursor-not-allowed border-white/8 bg-slate-900/60 text-slate-500'
+                              onClick={() => onEquipOrUnlockGadget(gid)}
+                              className={`min-h-[30px] w-full rounded-lg px-2 py-1 text-[11px] font-black active:scale-95 ${
+                                equipped
+                                  ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950'
+                                  : 'border border-white/15 bg-white/10 text-white hover:bg-white/18'
                               }`}
                             >
-                              <span>فتح فوري بـ {v.gemCost} جوهرة</span>
+                              {equipped ? 'مجهّز ✓' : 'تجهيز الأداة'}
                             </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {tab === 'gadgets' && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {GADGET_ORDER.map((gid, idx) => {
-                const g = GADGETS[gid];
-                const unlocked = save.unlockedGadgets.includes(gid);
-                const equipped = save.equippedGadget === gid;
-                const level = save.gadgetLevels[gid] ?? 1;
-                const isMax = level >= g.maxLevel;
-                const upgCost = getGadgetUpgradeCost(gid, level);
-                const canBuy = !unlocked && save.coins >= g.unlockCost;
-                const canUpgrade = unlocked && !isMax && save.coins >= upgCost;
-
-                return (
-                  <div
-                    key={gid}
-                    style={{ animationDelay: `${idx * 55}ms` }}
-                    className={`carbon-subcard card-stagger relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl border p-4 transition-all ${
-                      equipped
-                        ? 'border-amber-400 shadow-[0_0_24px_rgba(245,158,11,0.2)]'
-                        : 'border-white/12 hover:border-sky-400/40'
-                    }`}
-                  >
-                    <div
-                      className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
-                      style={{
-                        background: `linear-gradient(90deg, transparent, ${g.accentColor}, transparent)`,
-                      }}
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-slate-900/90"
+                            {!isMax && (
+                              <button
+                                type="button"
+                                disabled={!canUpgrade}
+                                onClick={() => onUpgradeGadget(gid)}
+                                className={`min-h-[28px] w-full rounded-lg px-2 py-1 font-mono-num text-[10px] font-black active:scale-95 ${
+                                  canUpgrade
+                                    ? 'border border-sky-400/55 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                                    : 'cursor-not-allowed bg-slate-800/80 text-slate-500'
+                                }`}
+                              >
+                                ترقية · {upgCost} عملة
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!canUnlock}
+                            onClick={() => onEquipOrUnlockGadget(gid)}
+                            className={`min-h-[32px] w-full rounded-lg px-2 py-1 font-mono-num text-[11px] font-black active:scale-95 ${
+                              canUnlock
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                            }`}
                           >
-                            <GadgetIcon id={gid} color={g.accentColor} />
-                          </div>
-                          <h3 className="font-display text-xl font-black text-white">
-                            {g.name}
-                          </h3>
-                        </div>
-                        <span
-                          className="font-mono-num text-xs font-black"
-                          dir="ltr"
-                          style={{ color: g.accentColor }}
-                        >
-                          {level}/{g.maxLevel}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                        {g.description}
-                      </p>
-
-                      <div className="mt-3 grid grid-cols-5 gap-1.5" aria-hidden="true">
-                        {Array.from({ length: g.maxLevel }).map((_, idx) => (
-                          <div
-                            key={idx}
-                            className="h-2.5 rounded-sm"
-                            style={{
-                              backgroundColor: idx < level ? g.accentColor : '#1E293B',
-                            }}
-                          />
-                        ))}
+                            فتح · {g.unlockCost} عملة
+                          </button>
+                        )}
                       </div>
                     </div>
-
-                    <div className="flex flex-col gap-2">
-                      <button
-                        type="button"
-                        disabled={!unlocked && !canBuy}
-                        onClick={() => onEquipOrUnlockGadget(gid)}
-                        className={`min-h-[42px] w-full rounded-xl px-4 py-2 text-xs font-black transition-all active:scale-95 sm:text-sm ${
-                          equipped
-                            ? 'border border-emerald-400/45 bg-emerald-500/20 text-emerald-300'
-                            : unlocked
-                              ? 'bg-white/12 text-white hover:bg-white/20'
-                              : canBuy
-                                ? 'bg-gradient-to-l from-amber-400 to-amber-500 text-slate-950 hover:brightness-105'
-                                : 'cursor-not-allowed bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {equipped
-                          ? 'مفعّلة حالياً ✓'
-                          : unlocked
-                            ? `تفعيل ${g.name}`
-                            : `فتح · ${g.unlockCost.toLocaleString()} عملة`}
-                      </button>
-
-                      {unlocked && (
-                        <button
-                          type="button"
-                          disabled={!canUpgrade}
-                          onClick={() => onUpgradeGadget(gid)}
-                          className={`min-h-[38px] w-full rounded-xl px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
-                            isMax
-                              ? 'cursor-default bg-white/5 text-slate-400'
-                              : canUpgrade
-                                ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                                : 'cursor-not-allowed bg-slate-800/80 text-slate-500'
-                          }`}
-                        >
-                          {isMax
-                            ? 'الأداة في الحد الأقصى'
-                            : `ترقية للمستوى ${level + 1} · ${upgCost.toLocaleString()} عملة`}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </StudioModalBackdrop>

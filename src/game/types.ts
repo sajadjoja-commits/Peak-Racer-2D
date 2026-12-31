@@ -382,6 +382,17 @@ export interface Particle {
   kind: 'dirt' | 'smoke' | 'spark' | 'nitro' | 'coin' | 'fuel' | 'leaf' | 'confetti' | 'gem';
 }
 
+export interface SkidMarkSegment {
+  active: boolean;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+  color: string;
+  alpha: number;
+}
+
 export interface StuntEvent {
   type: 'frontflip' | 'backflip' | 'bigair';
   label: string;

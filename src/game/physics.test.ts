@@ -404,4 +404,26 @@ test('mid-air full flip triggers brief slow-motion action cam (~0.35x for ~1s), 
   assert.equal(sim.currentTimeScale, 1.0);
 });
 
+test('anime squash-stretch spring, impact flash, and persistent tire skid marks respond to nitro and landings', () => {
+  const sim = new GameSimulation('tokyo', 'rally', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+
+  let sawImpactFlash = false;
+  let maxSquashX = 1;
+  for (let i = 0; i < 45; i++) {
+    sim.step(1 / 60, { gas: true, brake: false, nitro: true }, {});
+    if (sim.impactFlash > 0.3) sawImpactFlash = true;
+    maxSquashX = Math.max(maxSquashX, sim.squashX);
+  }
+
+  assert.equal(sawImpactFlash, true, 'nitro ignition should trigger brief anime impact flash');
+  assert.ok(maxSquashX > 1.04, `nitro thrust should stretch chassis horizontally, got ${maxSquashX.toFixed(3)}`);
+  const activeSkids = sim.skidMarks.filter((s) => s.active).length;
+  assert.ok(activeSkids > 0, `nitro launch should lay down persistent tire skid marks, got ${activeSkids}`);
+});
+
+
 

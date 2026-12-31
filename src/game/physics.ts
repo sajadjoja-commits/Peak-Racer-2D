@@ -10,6 +10,7 @@ import type {
   GameOverReason,
   InputState,
   Particle,
+  SkidMarkSegment,
   StuntEvent,
   UpgradeLevels,
   VehicleBody,
@@ -24,6 +25,7 @@ import type {
 export const GRAVITY = 880; // px/s^2
 export const INITIAL_TIME_ATTACK_SECONDS = 28;
 const PARTICLE_POOL_SIZE = 320;
+const SKID_POOL_SIZE = 110;
 const ENDLESS_WEATHER_CYCLE: WeatherKind[] = ['clear', 'dust', 'rain', 'snow'];
 const WEATHER_ARABIC_NAMES: Record<WeatherKind, string> = {
   clear: 'سماء صافية',
@@ -96,6 +98,21 @@ export class GameSimulation {
   currentTimeScale = 1.0;
   private airborneFlipSlowMoTriggered = false;
 
+  // Anime Squash & Stretch spring + Impact Flash + Tire Skid Marks
+  squashX = 1;
+  squashY = 1;
+  private squashOffset = 0; // >0 stretches horizontally / squashes vertically
+  private squashVel = 0;
+  impactFlash = 0; // 0..1 short anime impact frame highlight
+  impactFlashColor = '#FACC15';
+  private wasNitroActive = false;
+  skidMarks: SkidMarkSegment[] = [];
+  private skidCursor = 0;
+  private prevRearSkidX = NaN;
+  private prevRearSkidY = NaN;
+  private prevFrontSkidX = NaN;
+  private prevFrontSkidY = NaN;
+
   distanceMeters = 0;
   maxX = VEHICLE_START_X;
   runCoins = 0;
@@ -163,6 +180,19 @@ export class GameSimulation {
         maxLife: 1,
         gravity: 300,
         kind: 'dirt',
+      });
+    }
+
+    for (let i = 0; i < SKID_POOL_SIZE; i++) {
+      this.skidMarks.push({
+        active: false,
+        x1: 0,
+        y1: 0,
+        x2: 0,
+        y2: 0,
+        width: 4,
+        color: 'rgba(15, 23, 42, 0.5)',
+        alpha: 0,
       });
     }
 
@@ -620,6 +650,13 @@ export class GameSimulation {
         this.perkFlashTimer = Math.max(this.perkFlashTimer, 0.75);
       }
       callbacks.onHardLanding?.(intensity * shockScale);
+      // Anime Squash & Stretch impact impulse + brief impact flash on heavy drops
+      this.squashOffset = Math.min(0.18, this.squashOffset + (0.065 + intensity * 0.11) * shockScale);
+      this.squashVel += (1.1 + intensity * 1.4) * shockScale;
+      if (intensity > 0.55) {
+        this.impactFlash = Math.max(this.impactFlash, 0.72);
+        this.impactFlashColor = '#FDE047';
+      }
       for (let i = 0; i < Math.round(6 + intensity * 12); i++) {
         const w = i % 2 === 0 ? this.body.rearWheel : this.body.frontWheel;
         this.spawnParticle(
@@ -629,11 +666,45 @@ export class GameSimulation {
           -40 - Math.random() * 140 * intensity,
           4 + Math.random() * 4,
           1,
-          '#8B5E3C',
+          this.getBiomeDirtColor(),
           0.42 + Math.random() * 0.3,
           520,
           'dirt'
         );
+      }
+      // Crisp billowing anime impact dust puffs + sharp wheel sparks
+      for (let i = 0; i < 4; i++) {
+        const w = i < 2 ? this.body.rearWheel : this.body.frontWheel;
+        const dir = i % 2 === 0 ? -1 : 1;
+        this.spawnParticle(
+          w.worldX + dir * 8,
+          w.worldY + w.radius * 0.82,
+          dir * (55 + Math.random() * 65),
+          -18 - Math.random() * 28,
+          7 + intensity * 5,
+          17 + intensity * 8,
+          this.terrain.biomeId === 'snow' ? '#F8FAFC' : '#E7D8C5',
+          0.44 + Math.random() * 0.14,
+          -22,
+          'smoke'
+        );
+      }
+      if (intensity > 0.42) {
+        for (let i = 0; i < 6; i++) {
+          const w = i % 2 === 0 ? this.body.rearWheel : this.body.frontWheel;
+          this.spawnParticle(
+            w.worldX,
+            w.worldY + w.radius * 0.75,
+            (Math.random() - 0.5) * 290 - this.body.vx * 0.2,
+            -90 - Math.random() * 165,
+            4.5 + Math.random() * 2.5,
+            0.8,
+            i % 2 === 0 ? '#FEF08A' : '#FB923C',
+            0.24 + Math.random() * 0.12,
+            420,
+            'spark'
+          );
+        }
       }
     }
 
@@ -712,6 +783,8 @@ export class GameSimulation {
       this.flipSlowMoIntensity = 0.35;
       this.flipSlowMoIsBackFlip = this.stunts.cumulativeRotation < 0;
       this.flipSlowMoLabel = this.flipSlowMoIsBackFlip ? 'شقلبة خلفية!' : 'شقلبة أمامية!';
+      this.impactFlash = 0.95;
+      this.impactFlashColor = this.flipSlowMoIsBackFlip ? '#FACC15' : '#38BDF8';
       callbacks.onSlowMoStart?.(this.flipSlowMoLabel, this.flipSlowMoIsBackFlip);
     }
 
@@ -925,7 +998,8 @@ export class GameSimulation {
       this.outOfFuelTimer = 0;
     }
 
-    // Tire dirt roost, exhaust flames & smoke, and nitro jet
+    // Tire dirt roost, exhaust flames & smoke, nitro jet, squash-stretch spring & tire skid marks
+    this.updateAnimeJuiceAndSkids(dt, effectiveInput);
     this.emitDrivingParticles(simDt, effectiveInput);
     this.updateParticlesAndPopups(dt);
 
@@ -1549,6 +1623,124 @@ export class GameSimulation {
             );
           }
         }
+      }
+    }
+  }
+
+  private getBiomeDirtColor(): string {
+    const id = this.terrain.biomeId;
+    if (id === 'desert' || id === 'baghdad' || id === 'cairo') return '#D99B43';
+    if (id === 'snow' || this.activeWeather === 'snow') return '#E2F1FC';
+    if (id === 'volcano') return '#3A2C30';
+    if (id === 'tokyo') return '#38BDF8';
+    if (id === 'dubai') return '#64748B';
+    if (id === 'forest') return '#46352A';
+    return '#8B5E3C';
+  }
+
+  private getSkidMarkColor(): string {
+    const id = this.terrain.biomeId;
+    if (id === 'snow' || this.activeWeather === 'snow') return 'rgba(148, 184, 214, 0.55)';
+    if (id === 'desert' || id === 'baghdad' || id === 'cairo') return 'rgba(92, 52, 22, 0.48)';
+    if (id === 'forest') return 'rgba(30, 22, 16, 0.58)';
+    if (id === 'tokyo') return 'rgba(56, 189, 248, 0.34)';
+    if (id === 'volcano') return 'rgba(249, 115, 22, 0.34)';
+    return 'rgba(15, 23, 42, 0.52)';
+  }
+
+  private addSkidSegment(x1: number, y1: number, x2: number, y2: number, width: number): void {
+    const seg = this.skidMarks[this.skidCursor];
+    this.skidCursor = (this.skidCursor + 1) % SKID_POOL_SIZE;
+    seg.active = true;
+    seg.x1 = x1;
+    seg.y1 = y1;
+    seg.x2 = x2;
+    seg.y2 = y2;
+    seg.width = width;
+    seg.color = this.getSkidMarkColor();
+    seg.alpha = 0.85;
+  }
+
+  private updateAnimeJuiceAndSkids(dt: number, input: InputState): void {
+    const b = this.body;
+
+    // 1. Trigger crisp anime impact flash & horizontal stretch kick on Nitro rising edge
+    if (b.nitroActive && !this.wasNitroActive && !b.crashed) {
+      this.impactFlash = Math.max(this.impactFlash, 0.85);
+      this.impactFlashColor = '#38BDF8';
+      this.squashOffset = Math.min(0.16, this.squashOffset + 0.08);
+      this.squashVel += 0.9;
+    }
+    this.wasNitroActive = b.nitroActive;
+
+    // 2. Decay short 2-3 frame anime impact flash
+    if (this.impactFlash > 0) {
+      this.impactFlash = Math.max(0, this.impactFlash - dt * 6.8);
+    }
+
+    // 3. Spring-damped Squash & Stretch solver (preserves volume: X = 1 + s, Y = 1 - s)
+    const targetOffset = b.nitroActive
+      ? 0.055
+      : b.airborne && b.vy < -180
+        ? -0.045
+        : 0;
+    const springK = 165;
+    const damping = 15;
+    const force = (targetOffset - this.squashOffset) * springK - this.squashVel * damping;
+    this.squashVel += force * dt;
+    this.squashOffset = Math.max(-0.14, Math.min(0.2, this.squashOffset + this.squashVel * dt));
+    this.squashX = 1 + this.squashOffset;
+    this.squashY = 1 - this.squashOffset * 0.9;
+
+    // 4. Record persistent tire skid marks on braking, high wheelspin, or nitro launch
+    const skidActive =
+      !b.crashed &&
+      (b.nitroActive ||
+        (input.brake && Math.abs(b.vx) > 95) ||
+        (input.gas && b.rearWheel.skid > 0.25 && Math.abs(b.vx) > 70));
+
+    const recordWheel = (
+      w: WheelState,
+      prevX: number,
+      prevY: number
+    ): [number, number] => {
+      if (!w.grounded || !skidActive) {
+        return [NaN, NaN];
+      }
+      const cx = w.worldX - w.normalX * (w.radius * 0.92);
+      const cy = w.worldY - w.normalY * (w.radius * 0.92);
+      if (Number.isFinite(prevX) && Number.isFinite(prevY)) {
+        const dist = Math.hypot(cx - prevX, cy - prevY);
+        if (dist >= 5 && dist <= 72) {
+          this.addSkidSegment(prevX, prevY, cx, cy, Math.max(3.5, w.radius * 0.22));
+          return [cx, cy];
+        }
+        if (dist > 72) {
+          return [cx, cy];
+        }
+        return [prevX, prevY];
+      }
+      return [cx, cy];
+    };
+
+    [this.prevRearSkidX, this.prevRearSkidY] = recordWheel(
+      b.rearWheel,
+      this.prevRearSkidX,
+      this.prevRearSkidY
+    );
+    [this.prevFrontSkidX, this.prevFrontSkidY] = recordWheel(
+      b.frontWheel,
+      this.prevFrontSkidX,
+      this.prevFrontSkidY
+    );
+
+    // Gentle fade on old skid tracks so memory stays clean and natural
+    for (let i = 0; i < SKID_POOL_SIZE; i++) {
+      const seg = this.skidMarks[i];
+      if (!seg.active) continue;
+      seg.alpha -= dt * 0.085;
+      if (seg.alpha <= 0.02) {
+        seg.active = false;
       }
     }
   }

@@ -513,6 +513,9 @@ export class GameRenderer {
     // 5. 3-Band Hand-Painted Textured Terrain (grass turf, rocky subsoil w/ roots & cracks, bedrock)
     this.drawTerrain(ctx, sim, biome, patterns, minX, maxX, bottomWorldY, t);
 
+    // 5b. Persistent Tire Skid Marks (rubber, mud, sand, snow & neon trails)
+    this.drawSkidMarks(ctx, sim, minX, maxX);
+
     // 6. Painted Wood-Grain 100m Distance Signs, Best Distance Ghost Flag, Checkpoints & Finish Archway
     this.drawDistanceSigns(ctx, sim, minX, maxX);
     this.drawBestDistanceFlag(ctx, sim, minX, maxX, t);
@@ -532,10 +535,44 @@ export class GameRenderer {
       this.drawHeadlightCone(ctx, sim.body, sim.vehicleConfig, biome);
     }
 
-    // 10. Detailed Metallic Vehicle, Shining Coilovers, Mud-Flaps, Exhaust Flames & Flowing Scarf
+    // 10. Detailed Cel-Shaded Vehicle, Squash & Stretch, Rim Light, Expressive Anime Driver & Flowing Scarf
+    const driverMood: 'normal' | 'focused' | 'airborne' | 'nitro' | 'victory' = sim.victoryReached
+      ? 'victory'
+      : sim.body.nitroActive
+        ? 'nitro'
+        : sim.body.airborne && sim.stunts.airTime > 0.25
+          ? 'airborne'
+          : sim.body.speedKmh > 68
+            ? 'focused'
+            : 'normal';
+    const rimHex =
+      biome.id === 'tokyo'
+        ? '#38BDF8'
+        : biome.id === 'volcano'
+          ? '#FB923C'
+          : biome.id === 'snow'
+            ? '#E0F2FE'
+            : biome.id === 'dubai'
+              ? '#FDE68A'
+              : biome.sunColor;
+
     this.updateDriverScarf(sim.body, sim.vehicleConfig, dt, t);
     this.updateAndDrawVisualFx(ctx, sim, biome, dt, t);
-    this.drawVehicle(ctx, sim.body, sim.vehicleConfig, sim.equippedGadget, t, true, sim.skinId);
+    this.drawVehicle(
+      ctx,
+      sim.body,
+      sim.vehicleConfig,
+      sim.equippedGadget,
+      t,
+      true,
+      sim.skinId,
+      sim.squashX,
+      sim.squashY,
+      rimHex,
+      driverMood,
+      sim.impactFlash,
+      sim.impactFlashColor
+    );
 
     // Protective golden Rollcage or cyan Revive Shield aura when active
     if (sim.shieldTimer > 0 && !sim.body.crashed) {
@@ -567,7 +604,7 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // 11. Juicy Particles (textured mud/dirt spray, sparkling gold stars, exhaust smoke, nitro jets)
+    // 11. Hand-Drawn Anime Particles (ink-outlined dust puffs, needle sparks, mud clods, nitro fire)
     this.drawParticles(ctx, sim);
 
     // 12. Floating World Popups
@@ -600,6 +637,11 @@ export class GameRenderer {
       this.drawSpeedLinesOverlay(ctx, width, height, sim.body.speedKmh, sim.body.nitroActive, t);
     }
 
+    // 15b. Crisp 2-Frame Anime Impact Flash Burst on Nitro Ignition, Flips, and Heavy Landings
+    if (quality !== 'low' && sim.impactFlash > 0.04 && !sim.body.crashed) {
+      this.drawImpactFrameOverlay(ctx, sim.impactFlash, sim.impactFlashColor, width, height);
+    }
+
     // 16. Dynamic Slow-Motion Flip Action Cam Overlay (letterbox bars, anime speed lines, glowing arc)
     if (sim.flipSlowMoIntensity > 0.01 && !sim.body.crashed) {
       this.drawSlowMoActionOverlay(ctx, sim, width, height, t, quality);
@@ -610,6 +652,64 @@ export class GameRenderer {
       ctx.fillStyle = 'rgba(130, 18, 18, 0.22)';
       ctx.fillRect(0, 0, width, height);
     }
+  }
+
+  private drawSkidMarks(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number
+  ): void {
+    const marks = sim.skidMarks;
+    if (!marks || marks.length === 0) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < marks.length; i++) {
+      const seg = marks[i];
+      if (!seg.active || seg.alpha <= 0.02) continue;
+      if (Math.max(seg.x1, seg.x2) < minX || Math.min(seg.x1, seg.x2) > maxX) continue;
+      ctx.globalAlpha = seg.alpha;
+      ctx.strokeStyle = seg.color;
+      ctx.lineWidth = seg.width;
+      ctx.beginPath();
+      ctx.moveTo(seg.x1, seg.y1);
+      ctx.lineTo(seg.x2, seg.y2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawImpactFrameOverlay(
+    ctx: CanvasRenderingContext2D,
+    intensity: number,
+    accentHex: string,
+    width: number,
+    height: number
+  ): void {
+    const alpha = Math.min(1, intensity);
+    ctx.save();
+    // Subtle corner anime impact burst rays (2-3 frames, crisp & non-blinding)
+    const cx = width * 0.48;
+    const cy = height * 0.54;
+    const maxR = Math.hypot(width, height) * 0.65;
+    ctx.strokeStyle = accentHex;
+    ctx.globalAlpha = alpha * 0.28;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + 0.12;
+      const inner = maxR * (0.56 + (i % 3) * 0.07);
+      ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+      ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR);
+    }
+    ctx.stroke();
+
+    // Soft bright screen edge pulse
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.globalAlpha = alpha * 0.18;
+    ctx.lineWidth = 10;
+    ctx.strokeRect(4, 4, width - 8, height - 8);
+    ctx.restore();
   }
 
   private drawSlowMoActionOverlay(
@@ -1690,8 +1790,194 @@ export class GameRenderer {
       }
     }
 
+    // Living Animated World Layer (flocking birds, Tokyo bullet train, Tigris shimmer, volcano embers, god rays)
+    this.drawLivingWorldAnimation(ctx, biome, width, height, camX, time);
+
     // Stronger atmospheric separation haze directly behind the mid-ground & 2.5D road plane
     drawMistBand(0.55, 0.24, Math.min(0.68, biome.fogAlpha * 0.56 + 0.14));
+  }
+
+  private drawLivingWorldAnimation(
+    ctx: CanvasRenderingContext2D,
+    biome: BiomeConfig,
+    width: number,
+    height: number,
+    camX: number,
+    time: number
+  ): void {
+    ctx.save();
+    const horizonY = height * 0.62;
+
+    // 1. Slanted Anime Sunbeams / God Rays for sunlit & golden-hour worlds
+    if (
+      biome.id === 'highlands' ||
+      biome.id === 'baghdad' ||
+      biome.id === 'desert' ||
+      biome.id === 'kurdistan' ||
+      biome.id === 'cairo' ||
+      biome.id === 'dubai'
+    ) {
+      const sunX = width * biome.sunXRatio;
+      const sunY = height * biome.sunYRatio;
+      ctx.fillStyle = biome.sunColor;
+      for (let i = 0; i < 3; i++) {
+        const sway = Math.sin(time * 0.45 + i * 2.1) * 18;
+        const spread = -width * 0.28 + i * width * 0.16 + sway;
+        ctx.globalAlpha = 0.045 + 0.02 * Math.sin(time * 0.9 + i);
+        ctx.beginPath();
+        ctx.moveTo(sunX - 18, sunY);
+        ctx.lineTo(sunX + 18, sunY);
+        ctx.lineTo(sunX + spread + 95, horizonY + 35);
+        ctx.lineTo(sunX + spread - 35, horizonY + 35);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 2. Animated Flocking Birds soaring across sky in outdoor daytime/sunset worlds
+    if (
+      biome.id === 'highlands' ||
+      biome.id === 'baghdad' ||
+      biome.id === 'kurdistan' ||
+      biome.id === 'desert' ||
+      biome.id === 'cairo' ||
+      biome.id === 'forest'
+    ) {
+      const span = width + 240;
+      const birdColor =
+        biome.id === 'baghdad' || biome.id === 'cairo' || biome.id === 'desert'
+          ? 'rgba(42, 18, 22, 0.72)'
+          : 'rgba(20, 35, 48, 0.65)';
+      ctx.strokeStyle = birdColor;
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'round';
+      for (let b = 0; b < 6; b++) {
+        const bx = (((b * 185 + time * (26 + (b % 3) * 8) - camX * 0.045) % span) + span) % span - 120;
+        const by = height * (0.14 + (b % 3) * 0.065) + Math.sin(time * 1.8 + b * 1.9) * 7;
+        const wing = Math.sin(time * 7.8 + b * 1.5) * 4.2;
+        const s = 5.5 + (b % 2) * 2.2;
+        ctx.beginPath();
+        ctx.moveTo(bx - s, by + wing);
+        ctx.quadraticCurveTo(bx - s * 0.45, by - 3.2 - wing * 0.25, bx, by);
+        ctx.quadraticCurveTo(bx + s * 0.45, by - 3.2 - wing * 0.25, bx + s, by + wing);
+        ctx.stroke();
+      }
+    }
+
+    // 3. Baghdad Live Golden Tigris River Shimmering Ripples
+    if (biome.id === 'baghdad') {
+      const riverY = horizonY - 2;
+      ctx.fillStyle = '#FDE68A';
+      for (let r = 0; r < 14; r++) {
+        const rx = (((r * 92 - camX * 0.14 + Math.sin(time * 1.3 + r) * 14) % (width + 120)) + (width + 120)) % (width + 120) - 60;
+        const ry = riverY + (r % 3) * 5.2;
+        const rw = 16 + ((r * 13) % 24) + Math.sin(time * 3.8 + r) * 6;
+        ctx.globalAlpha = 0.22 + 0.34 * Math.abs(Math.sin(time * 2.6 + r * 0.9));
+        ctx.fillRect(rx, ry, rw, 1.8);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 4. Tokyo Elevated Shinkansen Bullet Train with glowing neon windows & light streak!
+    if (biome.id === 'tokyo') {
+      const trackY = horizonY - 6;
+      // Sleek elevated viaduct rail bar
+      ctx.fillStyle = '#090D1F';
+      ctx.fillRect(0, trackY + 7, width, 5);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.fillRect(0, trackY + 7, width, 1.2);
+
+      const cycle = width + 520;
+      const trainX = ((time * 245) % cycle) - 280;
+      const trainW = 210;
+
+      // Trailing neon red tail-light streak
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.35)';
+      ctx.fillRect(trainX - 85, trackY + 2, 85, 3);
+
+      // Streamlined white-silver Shinkansen body
+      ctx.fillStyle = '#E2E8F0';
+      ctx.beginPath();
+      ctx.moveTo(trainX, trackY + 7);
+      ctx.lineTo(trainX, trackY - 1);
+      ctx.lineTo(trainX + trainW - 20, trackY - 1);
+      ctx.quadraticCurveTo(trainX + trainW, trackY + 1, trainX + trainW + 10, trackY + 7);
+      ctx.closePath();
+      ctx.fill();
+
+      // Iconic blue-cyan speed stripe + glowing cabin windows
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(trainX + 2, trackY + 4, trainW - 8, 1.8);
+      ctx.fillStyle = '#FEF08A';
+      for (let wx = 8; wx < trainW - 28; wx += 14) {
+        ctx.fillRect(trainX + wx, trackY + 0.5, 8, 2.5);
+      }
+
+      // Bright headlight cone sweeping ahead of the bullet train
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(trainX + trainW + 8, trackY + 4);
+      ctx.lineTo(trainX + trainW + 95, trackY - 4);
+      ctx.lineTo(trainX + trainW + 95, trackY + 12);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 5. Dubai Twilight Sweeping Searchlights + Distant Blinking Jet
+    if (biome.id === 'dubai') {
+      const beams = [width * 0.26, width * 0.72];
+      for (let i = 0; i < beams.length; i++) {
+        const bx = beams[i];
+        const ang = Math.sin(time * 0.75 + i * 2.2) * 0.36;
+        ctx.save();
+        ctx.translate(bx, horizonY + 10);
+        ctx.rotate(ang);
+        ctx.fillStyle = i === 0 ? 'rgba(56, 189, 248, 0.08)' : 'rgba(251, 191, 36, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(-6, 0);
+        ctx.lineTo(6, 0);
+        ctx.lineTo(36, -height * 0.65);
+        ctx.lineTo(-36, -height * 0.65);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 6. Volcano Rising Glowing Magma Embers drifting across dark sky
+    if (biome.id === 'volcano') {
+      for (let e = 0; e < 18; e++) {
+        const ex = (((e * 73 + Math.sin(time * 1.4 + e) * 28 - camX * 0.08) % (width + 60)) + (width + 60)) % (width + 60) - 30;
+        const ey = horizonY + 25 - (((time * (28 + (e % 4) * 10) + e * 39) % (horizonY + 40)));
+        const pulse = 0.45 + 0.55 * Math.sin(time * 6 + e * 1.7);
+        ctx.globalAlpha = pulse * 0.82;
+        ctx.fillStyle = e % 3 === 0 ? '#FEF08A' : '#FB923C';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 1.5 + (e % 3) * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 7. Snow Peaks Shimmering Polar Aurora Ribbon
+    if (biome.id === 'snow') {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.16)';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let sx = 0; sx <= width; sx += 48) {
+        const sy = height * 0.18 + Math.sin(sx * 0.008 + time * 0.7) * 18 + Math.cos(sx * 0.015 - time * 0.5) * 9;
+        if (sx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   private drawRoadsideProps(
@@ -4228,7 +4514,13 @@ export class GameRenderer {
     equippedGadget: string,
     time: number,
     drawLiveScarf = false,
-    skinId: VehicleSkinId = 'stock'
+    skinId: VehicleSkinId = 'stock',
+    squashX = 1,
+    squashY = 1,
+    rimHex = '#FFF7D6',
+    driverMood: 'normal' | 'focused' | 'airborne' | 'nitro' | 'victory' = 'normal',
+    impactFlash = 0,
+    impactFlashColor = '#FACC15'
   ): void {
     const cos = Math.cos(b.angle);
     const sin = Math.sin(b.angle);
@@ -4399,10 +4691,13 @@ export class GameRenderer {
       this.drawScarfWorld(ctx, cfg);
     }
 
-    // 3. Chassis + Far-Side Roll-Cage + Driver + Animated Mud-Flaps + Glowing Exhaust Flames
+    // 3. Chassis + Far-Side Roll-Cage + Expressive Anime Driver + Cel Rim Light + Squash & Stretch
     ctx.save();
     ctx.translate(b.x, b.y);
     ctx.rotate(b.angle);
+    if (Math.abs(squashX - 1) > 0.004 || Math.abs(squashY - 1) > 0.004) {
+      ctx.scale(squashX, squashY);
+    }
 
     if ((equippedGadget === 'glider' || cfg.id === 'peak_rocket') && b.gliderDeploy > 0.03) {
       this.drawGliderWings(ctx, cfg, b.gliderDeploy);
@@ -4419,17 +4714,80 @@ export class GameRenderer {
     // 2.5D Darkened Far-Side Rear Roll-Cage / Cabin Frame behind driver so driver sits inside 3D volume
     this.drawFarRollCage(ctx, cfg);
 
-    this.drawDriver(ctx, cfg, b.headBobAngle, b.throttleSmooth, b.crashed);
+    this.drawDriver(ctx, cfg, b.headBobAngle, b.throttleSmooth, b.crashed, driverMood, rimHex, time);
     this.drawChassisByType(ctx, cfg, equippedGadget === 'nitro', b.angle);
     if (skinId !== 'stock') {
       this.drawSkinDecal(ctx, cfg, skinId);
     }
+    this.drawVehicleCelRimLight(ctx, cfg, rimHex, b.nitroActive, impactFlash, impactFlashColor);
 
     ctx.restore();
 
-    // 4. Near-Side Rugged Deep-Tread Tires with Slotted Disc Brakes & Metallic Alloy Rims
-    this.drawWheel(ctx, b.rearWheel, cfg.id);
-    this.drawWheel(ctx, b.frontWheel, cfg.id);
+    // 4. Near-Side Rugged Deep-Tread Tires with Slotted Disc Brakes, Metallic Rims & Landing Squish
+    this.drawWheel(ctx, b.rearWheel, cfg.id, squashX, squashY);
+    this.drawWheel(ctx, b.frontWheel, cfg.id, squashX, squashY);
+  }
+
+  /**
+   * Anime Cel-Shading Rim Light + Crisp Top Highlight Slash + 2-Frame Impact Flash Accent
+   */
+  private drawVehicleCelRimLight(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    rimHex: string,
+    nitroActive: boolean,
+    impactFlash: number,
+    impactFlashColor: string
+  ): void {
+    const hw = cfg.chassisWidth * 0.48;
+    const hh = cfg.chassisHeight * 0.46;
+    const activeRim = nitroActive ? '#38BDF8' : impactFlash > 0.25 ? impactFlashColor : rimHex;
+
+    ctx.save();
+    // Crisp cel-shaded lower underbody shadow band (gives hand-inked 2-tone cartoon volume)
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.26)';
+    ctx.beginPath();
+    ctx.roundRect(-hw * 0.88, hh * 0.16, hw * 1.76, hh * 0.46, 3);
+    ctx.fill();
+
+    // Razor-sharp backlit anime Rim Light along the upper hood/fender silhouette
+    ctx.strokeStyle = activeRim;
+    ctx.globalAlpha = nitroActive ? 0.92 : Math.min(0.95, 0.62 + impactFlash * 0.35);
+    ctx.lineWidth = nitroActive ? 2.6 : 1.9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.78, -hh * 0.56);
+    ctx.quadraticCurveTo(0, -hh * 0.82, hw * 0.84, -hh * 0.28);
+    ctx.stroke();
+
+    // Crisp diagonal anime gloss slash across side door panel
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.24, -hh * 0.32);
+    ctx.lineTo(-hw * 0.04, -hh * 0.32);
+    ctx.lineTo(-hw * 0.22, hh * 0.42);
+    ctx.lineTo(-hw * 0.42, hh * 0.42);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.moveTo(hw * 0.04, -hh * 0.3);
+    ctx.lineTo(hw * 0.13, -hh * 0.3);
+    ctx.lineTo(-hw * 0.04, hh * 0.4);
+    ctx.lineTo(-hw * 0.13, hh * 0.4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp ink accent underline
+    ctx.strokeStyle = '#070B12';
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.82, hh * 0.62);
+    ctx.lineTo(hw * 0.84, hh * 0.58);
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawSkinDecal(
@@ -4774,11 +5132,16 @@ export class GameRenderer {
     cfg: VehicleConfig,
     headBob: number,
     throttleSmooth: number,
-    crashed: boolean
+    crashed: boolean,
+    mood: 'normal' | 'focused' | 'airborne' | 'nitro' | 'victory' = 'normal',
+    rimHex = '#FFF7D6',
+    time = 0
   ): void {
     const hx = cfg.driverHeadLocalX;
     const hy = cfg.driverHeadLocalY;
-    const lean = crashed ? 0.28 : -throttleSmooth * 0.08 + headBob * 0.16;
+    const moodLean =
+      mood === 'nitro' ? 0.14 : mood === 'focused' ? 0.08 : mood === 'airborne' ? -0.1 : mood === 'victory' ? -0.06 : 0;
+    const lean = crashed ? 0.28 : moodLean - throttleSmooth * 0.07 + headBob * 0.16;
     const scarfColor =
       cfg.id === 'monster' ? '#FACC15' : cfg.id === 'rally' ? '#F43F5E' : '#EF4444';
 
@@ -4937,13 +5300,14 @@ export class GameRenderer {
     ctx.lineTo(wheelX - 0.5, wheelY - 3.2);
     ctx.stroke();
 
-    // Articulated near-side arm (padded shoulder -> upper arm -> bent elbow -> forearm -> padded glove)
+    // Articulated near-side arm (raises skyward in anime fist-pump during Victory!)
     const shoulderX = hx - 0.5;
     const shoulderY = hy + 12.2;
-    const elbowX = hx + 9.2;
-    const elbowY = hy + 18.2;
-    const handX = wheelX - 1.2;
-    const handY = wheelY + 1.2;
+    const cheerWave = mood === 'victory' ? Math.sin(time * 12) * 3 : 0;
+    const elbowX = mood === 'victory' ? hx + 6.5 : hx + 9.2;
+    const elbowY = mood === 'victory' ? hy + 4.5 + cheerWave * 0.4 : hy + 18.2;
+    const handX = mood === 'victory' ? hx + 9.5 + cheerWave * 0.6 : wheelX - 1.2;
+    const handY = mood === 'victory' ? hy - 9.5 + cheerWave : wheelY + 1.2;
 
     // Arm outline
     ctx.strokeStyle = '#070B12';
@@ -4983,7 +5347,7 @@ export class GameRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Detailed padded racing glove gripping the steering wheel rim
+    // Detailed padded racing glove gripping wheel or cheering fist
     ctx.fillStyle = '#1E293B';
     ctx.strokeStyle = '#070B12';
     ctx.lineWidth = 1.5;
@@ -4997,10 +5361,10 @@ export class GameRenderer {
     ctx.roundRect(handX - 0.4, handY - 2.3, 3.2, 1.7, 0.8);
     ctx.fill();
 
-    // 4. High-Precision Full-Face Off-Road / Rally Helmet
+    // 4. High-Precision Full-Face Off-Road / Rally Helmet with Cel Rim Light
     ctx.save();
     ctx.translate(hx + 0.5, hy - 0.8);
-    ctx.rotate(crashed ? 0.55 : headBob);
+    ctx.rotate(crashed ? 0.55 : headBob + (mood === 'airborne' ? -0.1 : 0));
     ctx.scale(1.08, 1.08);
 
     // Extended aerodynamic sun-peak visor brim jutting forward
@@ -5028,12 +5392,12 @@ export class GameRenderer {
     helmGrad.addColorStop(1, '#64748B');
     ctx.fillStyle = helmGrad;
     ctx.strokeStyle = '#090D14';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.3;
     ctx.beginPath();
     ctx.moveTo(-11.2, 2.5);
     ctx.bezierCurveTo(-13.2, -6.5, -6.8, -12.6, 2.2, -11.8);
     ctx.bezierCurveTo(9.2, -11.2, 12.6, -6.6, 12.6, -1.5);
-    ctx.lineTo(15.2, 4.4); // aerodynamic chin-guard nose
+    ctx.lineTo(15.2, 4.4);
     ctx.quadraticCurveTo(14.5, 8.8, 9.2, 9.6);
     ctx.lineTo(-4.8, 9.6);
     ctx.quadraticCurveTo(-10.6, 8.6, -11.2, 2.5);
@@ -5053,7 +5417,6 @@ export class GameRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Secondary accent speed-chevron on rear cheek
     ctx.fillStyle = cfg.accentColor;
     ctx.beginPath();
     ctx.moveTo(-12, 2.5);
@@ -5064,21 +5427,31 @@ export class GameRenderer {
     ctx.fill();
 
     // Glossy sunlit crown specular highlight
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
     ctx.beginPath();
     ctx.ellipse(-2.5, -7.6, 5.2, 2.1, -0.22, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
+    // Crisp Anime Cel Rim Light arc along helmet top edge
+    ctx.strokeStyle = mood === 'nitro' ? '#38BDF8' : rimHex;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(-0.5, -1.5, 11.2, -2.55, -0.65);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
     // Recessed goggle / tinted shield port
     const visorGrad = ctx.createLinearGradient(1, -6.5, 12.8, 2.5);
     visorGrad.addColorStop(0, '#0F172A');
-    visorGrad.addColorStop(0.45, '#1E3A5F');
+    visorGrad.addColorStop(0.45, mood === 'nitro' ? '#0C4A6E' : '#1E3A5F');
     visorGrad.addColorStop(0.75, '#0C1626');
     visorGrad.addColorStop(1, '#020617');
     ctx.fillStyle = visorGrad;
     ctx.strokeStyle = '#090D14';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(1.2, -5.8);
     ctx.quadraticCurveTo(8, -7, 12.4, -4.6);
@@ -5089,32 +5462,94 @@ export class GameRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Subtle expressive brow & focused eye glint behind tinted visor
-    ctx.fillStyle = 'rgba(254, 215, 170, 0.24)';
-    ctx.beginPath();
-    ctx.ellipse(7.5, -2, 3.6, 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.42)';
-    ctx.beginPath();
-    ctx.arc(8.6, -2.1, 0.9, 0, Math.PI * 2);
-    ctx.fill();
+    // Expressive Anime Eyes & Brow behind tinted visor (reacts to speed, jumps, nitro, victory & crash!)
+    ctx.save();
+    if (crashed) {
+      // Dizzy anime X eye on crash
+      ctx.strokeStyle = '#FCA5A5';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(6.6, -3.5);
+      ctx.lineTo(9.8, -0.5);
+      ctx.moveTo(9.8, -3.5);
+      ctx.lineTo(6.6, -0.5);
+      ctx.stroke();
+    } else if (mood === 'victory') {
+      // Happy curved anime victory eye (^)
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(8.2, -1.1, 2.3, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    } else if (mood === 'airborne') {
+      // Wide thrilled anime eye with bright catchlight during big air & flips
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.ellipse(8.2, -2.0, 2.2, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(8.8, -2.1, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(8.3, -2.7, 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (mood === 'nitro' || mood === 'focused') {
+      // Intense narrowed anime racer eyes + glowing cyan/gold determination spark!
+      ctx.fillStyle = mood === 'nitro' ? '#38BDF8' : '#FDE047';
+      ctx.beginPath();
+      ctx.moveTo(5.6, -3.2);
+      ctx.lineTo(10.8, -2.4);
+      ctx.lineTo(10.2, -0.9);
+      ctx.lineTo(6.0, -1.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(9.2, -1.9, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+      // Sharp determined anime brow line
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(5.4, -3.7);
+      ctx.lineTo(10.8, -2.8);
+      ctx.stroke();
+    } else {
+      // Confident crisp anime eye behind visor
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+      ctx.beginPath();
+      ctx.ellipse(8.1, -2.0, 2.1, 1.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(8.8, -2.0, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(8.3, -2.4, 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
 
     // Crisp dual angled sky/sunset reflections across curved goggles
-    ctx.fillStyle = 'rgba(255, 250, 230, 0.8)';
+    ctx.fillStyle = 'rgba(255, 250, 230, 0.55)';
     ctx.beginPath();
-    ctx.moveTo(2.4, -4.8);
-    ctx.lineTo(7.8, -5.3);
-    ctx.lineTo(5.8, -1.6);
-    ctx.lineTo(1.8, -1.5);
+    ctx.moveTo(2.2, -4.8);
+    ctx.lineTo(6.0, -5.2);
+    ctx.lineTo(4.4, -1.6);
+    ctx.lineTo(1.7, -1.5);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.45)';
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.35)';
     ctx.beginPath();
-    ctx.moveTo(9.2, -4.8);
-    ctx.lineTo(11.4, -4.4);
-    ctx.lineTo(10.6, 0.2);
-    ctx.lineTo(8.5, 0.3);
+    ctx.moveTo(10.2, -4.6);
+    ctx.lineTo(11.6, -4.2);
+    ctx.lineTo(11.0, 0.2);
+    ctx.lineTo(9.6, 0.3);
     ctx.closePath();
     ctx.fill();
 
@@ -5785,9 +6220,21 @@ export class GameRenderer {
     }
   }
 
-  private drawWheel(ctx: CanvasRenderingContext2D, w: WheelState, vehicleId: VehicleId): void {
+  private drawWheel(
+    ctx: CanvasRenderingContext2D,
+    w: WheelState,
+    vehicleId: VehicleId,
+    squashX = 1,
+    squashY = 1
+  ): void {
     ctx.save();
     ctx.translate(w.worldX, w.worldY);
+    if (w.grounded && (Math.abs(squashX - 1) > 0.008 || Math.abs(squashY - 1) > 0.008)) {
+      const tx = 1 + (squashX - 1) * 0.55;
+      const ty = 1 + (squashY - 1) * 0.65;
+      ctx.translate(0, w.radius * (1 - ty));
+      ctx.scale(tx, ty);
+    }
 
     const r = w.radius;
     const lugCount = vehicleId === 'monster' ? 15 : 13;
@@ -5961,45 +6408,102 @@ export class GameRenderer {
       ctx.fillStyle = p.color;
 
       if (p.kind === 'coin') {
-        // 4-point golden sparkle star burst!
+        // 4-point golden anime sparkle star burst with crisp ink contour
         ctx.translate(p.x, p.y);
         ctx.rotate(frac * 2.4);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(0, -sz * 1.5);
-        ctx.lineTo(sz * 0.4, -sz * 0.4);
-        ctx.lineTo(sz * 1.5, 0);
-        ctx.lineTo(sz * 0.4, sz * 0.4);
-        ctx.lineTo(0, sz * 1.5);
-        ctx.lineTo(-sz * 0.4, sz * 0.4);
-        ctx.lineTo(-sz * 1.5, 0);
-        ctx.lineTo(-sz * 0.4, -sz * 0.4);
+        ctx.moveTo(0, -sz * 1.55);
+        ctx.lineTo(sz * 0.38, -sz * 0.38);
+        ctx.lineTo(sz * 1.55, 0);
+        ctx.lineTo(sz * 0.38, sz * 0.38);
+        ctx.lineTo(0, sz * 1.55);
+        ctx.lineTo(-sz * 0.38, sz * 0.38);
+        ctx.lineTo(-sz * 1.55, 0);
+        ctx.lineTo(-sz * 0.38, -sz * 0.38);
         ctx.closePath();
         ctx.fill();
+        ctx.stroke();
       } else if (p.kind === 'dirt') {
-        // Chunky angular mud/dirt clods sprayed from tire contact points
+        // Chunky ink-outlined anime mud/sand/snow clods sprayed from tires
         ctx.translate(p.x, p.y);
-        ctx.rotate(p.vx * 0.02 + frac * 4);
-        ctx.fillRect(-sz * 0.85, -sz * 0.65, sz * 1.7, sz * 1.3);
+        ctx.rotate(p.vx * 0.02 + frac * 4.5);
+        ctx.strokeStyle = 'rgba(9, 13, 20, 0.65)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-sz * 0.9, -sz * 0.4);
+        ctx.lineTo(sz * 0.3, -sz * 0.8);
+        ctx.lineTo(sz * 0.95, sz * 0.15);
+        ctx.lineTo(sz * 0.1, sz * 0.75);
+        ctx.lineTo(-sz * 0.8, sz * 0.45);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === 'spark') {
+        // Sharp velocity-aligned anime impact spark needles with bright white core
+        const ang = Math.atan2(p.vy, p.vx);
+        const speedLen = Math.min(24, Math.max(sz * 2.2, Math.hypot(p.vx, p.vy) * 0.055));
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.moveTo(speedLen * 0.65, 0);
+        ctx.lineTo(-speedLen * 0.45, sz * 0.42);
+        ctx.lineTo(-speedLen * 0.85, 0);
+        ctx.lineTo(-speedLen * 0.45, -sz * 0.42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.ellipse(speedLen * 0.1, 0, speedLen * 0.28, Math.max(0.8, sz * 0.18), 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'nitro') {
+        // Stylized anime velocity-streaked flame teardrops
+        const ang = Math.atan2(p.vy, p.vx);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sz * 1.45, sz * 0.68, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.beginPath();
+        ctx.ellipse(sz * 0.22, 0, sz * 0.65, sz * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
       } else if (p.kind === 'confetti') {
-        // Spinning colorful celebratory confetti ribbons!
+        // Spinning colorful celebratory confetti ribbons
         ctx.translate(p.x, p.y);
         ctx.rotate(frac * 9 + p.vx * 0.03);
         const flipScaleY = 0.35 + Math.abs(Math.cos(frac * 12 + p.x * 0.05)) * 0.65;
         ctx.scale(1, flipScaleY);
         ctx.fillRect(-sz * 0.9, -sz * 0.45, sz * 1.8, sz * 0.9);
       } else if (p.kind === 'smoke') {
-        // Soft billowing exhaust smoke puff
+        // Seamless hand-inked anime billowing dust/exhaust cloud (dark ink silhouette behind lobes)
+        const baseFill = p.color;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, sz + 1.3, 0, Math.PI * 2);
+        ctx.arc(p.x - sz * 0.48, p.y - sz * 0.18, sz * 0.68 + 1.2, 0, Math.PI * 2);
+        ctx.arc(p.x + sz * 0.44, p.y - sz * 0.12, sz * 0.58 + 1.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = baseFill;
         ctx.beginPath();
         ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);
+        ctx.arc(p.x - sz * 0.48, p.y - sz * 0.18, sz * 0.68, 0, Math.PI * 2);
+        ctx.arc(p.x + sz * 0.44, p.y - sz * 0.12, sz * 0.58, 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha *= 0.55;
+
+        // Top sunlit cel highlight crescent inside the puff
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
         ctx.beginPath();
-        ctx.arc(p.x - sz * 0.35, p.y - sz * 0.2, sz * 0.72, 0, Math.PI * 2);
+        ctx.arc(p.x - sz * 0.18, p.y - sz * 0.3, sz * 0.42, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.kind === 'gem') {
-        // Crystalline diamond shard particle
+        // Crystalline diamond shard particle with ink outline
         ctx.translate(p.x, p.y);
         ctx.rotate(frac * 5.2);
+        ctx.strokeStyle = 'rgba(8, 51, 68, 0.7)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(0, -sz * 1.45);
         ctx.lineTo(sz * 0.9, 0);
@@ -6007,6 +6511,7 @@ export class GameRenderer {
         ctx.lineTo(-sz * 0.9, 0);
         ctx.closePath();
         ctx.fill();
+        ctx.stroke();
       } else {
         ctx.beginPath();
         ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);

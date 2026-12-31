@@ -1,4 +1,6 @@
-import type { VehicleId } from './types';
+import type { BiomeId, VehicleId } from './types';
+
+export type RacingMusicTheme = 'alpine' | 'arabian' | 'cyber' | 'volcanic';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -20,6 +22,7 @@ export class SoundEngine {
   private muted: boolean;
   private volume: number;
   private musicVolume: number;
+  private musicTheme: RacingMusicTheme = 'alpine';
   private initialized = false;
   private engineRunning = false;
   private musicWanted = false;
@@ -736,6 +739,85 @@ export class SoundEngine {
     });
   }
 
+  playBoostPad(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.22);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.25);
+
+    // Bright electric chord sparkle
+    [659.25, 987.77, 1318.5].forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const o = this.ctx.createOscillator();
+      const eg = this.ctx.createGain();
+      o.type = 'triangle';
+      const t0 = now + i * 0.032;
+      o.frequency.setValueAtTime(freq, t0);
+      eg.gain.setValueAtTime(0.1, t0);
+      eg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+      o.connect(eg);
+      eg.connect(this.masterGain);
+      o.start(t0);
+      o.stop(t0 + 0.17);
+    });
+  }
+
+  playCrateSmash(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Wood/barrel crunch thump
+    const thump = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(195, now);
+    thump.frequency.exponentialRampToValueAtTime(54, now + 0.09);
+    tg.gain.setValueAtTime(0.22, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    thump.connect(tg);
+    tg.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.12);
+
+    // Crisp splinter crack
+    const crack = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    crack.type = 'square';
+    crack.frequency.setValueAtTime(760, now);
+    crack.frequency.exponentialRampToValueAtTime(220, now + 0.06);
+    cg.gain.setValueAtTime(0.08, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    crack.connect(cg);
+    cg.connect(this.masterGain);
+    crack.start(now);
+    crack.stop(now + 0.075);
+  }
+
+  setMusicTheme(biomeId: BiomeId): void {
+    const next: RacingMusicTheme =
+      biomeId === 'baghdad' || biomeId === 'desert' || biomeId === 'cairo'
+        ? 'arabian'
+        : biomeId === 'tokyo' || biomeId === 'dubai'
+          ? 'cyber'
+          : biomeId === 'volcano'
+            ? 'volcanic'
+            : 'alpine';
+    if (next === this.musicTheme) return;
+    this.musicTheme = next;
+    if (this.musicTimerId !== null) {
+      this.stopMusicLoop();
+      this.startMusicLoop();
+    }
+  }
+
   setMusicActive(active: boolean): void {
     this.musicWanted = active;
     if (!active) {
@@ -750,8 +832,15 @@ export class SoundEngine {
   private startMusicLoop(): void {
     if (typeof window === 'undefined') return;
     if (this.musicTimerId !== null) return;
-    // 132 BPM 8th-note groove (~227 ms per step)
-    const stepMs = 227;
+    // Theme-tailored tempo (8th-note interval in ms)
+    const stepMs =
+      this.musicTheme === 'volcanic'
+        ? 210
+        : this.musicTheme === 'cyber'
+          ? 216
+          : this.musicTheme === 'arabian'
+            ? 222
+            : 227;
     this.triggerMusicStep();
     this.musicTimerId = window.setInterval(() => {
       this.triggerMusicStep();
@@ -773,20 +862,26 @@ export class SoundEngine {
     const step = this.musicStep % 32;
     this.musicStep += 1;
 
-    // 4-bar energetic D minor -> Bb -> C -> A7 motorsport chord progression
     const bar = Math.floor(step / 8);
     const beatInBar = step % 8;
-    const bassRoots = [73.42, 58.27, 65.41, 55.0]; // D2, Bb1, C2, A1
+
+    // 1. Theme-specific bass progression & timbre
+    const bassTable: Record<RacingMusicTheme, number[]> = {
+      alpine: [73.42, 58.27, 65.41, 55.0], // D2, Bb1, C2, A1
+      arabian: [73.42, 77.78, 73.42, 65.41], // D2, Eb2, D2, C2 (Hijaz)
+      cyber: [82.41, 65.41, 73.42, 61.74], // E2, C2, D2, B1 (Synthwave)
+      volcanic: [65.41, 69.3, 65.41, 58.27], // C2, Db2, C2, Bb1 (Heavy Phrygian)
+    };
+    const bassRoots = bassTable[this.musicTheme];
     const bassFreq = bassRoots[bar] * (beatInBar % 2 === 1 ? 2 : 1);
 
-    // Driving octave synth bass on every 8th note
     const bassOsc = this.ctx.createOscillator();
     const bassFilter = this.ctx.createBiquadFilter();
     const bassEnv = this.ctx.createGain();
-    bassOsc.type = 'sawtooth';
+    bassOsc.type = this.musicTheme === 'volcanic' ? 'square' : 'sawtooth';
     bassOsc.frequency.setValueAtTime(bassFreq, now);
     bassFilter.type = 'lowpass';
-    bassFilter.frequency.setValueAtTime(520, now);
+    bassFilter.frequency.setValueAtTime(this.musicTheme === 'cyber' ? 680 : 520, now);
     bassFilter.frequency.exponentialRampToValueAtTime(160, now + 0.17);
     bassEnv.gain.setValueAtTime(0.32, now);
     bassEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
@@ -796,12 +891,18 @@ export class SoundEngine {
     bassOsc.start(now);
     bassOsc.stop(now + 0.2);
 
-    // Punchy four-on-the-floor racing kick on steps 0, 2, 4, 6
-    if (beatInBar % 2 === 0) {
+    // 2. Percussion groove (Arabian syncopated darbuka dum/tak, Volcanic double-kick, Cyber/Alpine four-on-the-floor)
+    const kickHit =
+      this.musicTheme === 'arabian'
+        ? beatInBar === 0 || beatInBar === 3 || beatInBar === 6
+        : this.musicTheme === 'volcanic'
+          ? beatInBar === 0 || beatInBar === 2 || beatInBar === 3 || beatInBar === 4 || beatInBar === 6
+          : beatInBar % 2 === 0;
+    if (kickHit) {
       const kick = this.ctx.createOscillator();
       const kickEnv = this.ctx.createGain();
       kick.type = 'sine';
-      kick.frequency.setValueAtTime(132, now);
+      kick.frequency.setValueAtTime(this.musicTheme === 'arabian' ? 148 : 132, now);
       kick.frequency.exponentialRampToValueAtTime(42, now + 0.11);
       kickEnv.gain.setValueAtTime(0.45, now);
       kickEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
@@ -811,41 +912,70 @@ export class SoundEngine {
       kick.stop(now + 0.14);
     }
 
-    // Crisp offbeat hi-hat pulse
-    if (beatInBar % 2 === 1) {
+    // Crisp hi-hat / darbuka rim tak
+    const hatHit = this.musicTheme === 'arabian' ? beatInBar === 2 || beatInBar === 5 || beatInBar === 7 : beatInBar % 2 === 1;
+    if (hatHit) {
       const hat = this.ctx.createOscillator();
       const hatFilter = this.ctx.createBiquadFilter();
       const hatEnv = this.ctx.createGain();
       hat.type = 'square';
-      hat.frequency.setValueAtTime(6200, now);
+      hat.frequency.setValueAtTime(this.musicTheme === 'arabian' ? 3800 : 6200, now);
       hatFilter.type = 'highpass';
-      hatFilter.frequency.setValueAtTime(5000, now);
-      hatEnv.gain.setValueAtTime(0.06, now);
-      hatEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      hatFilter.frequency.setValueAtTime(this.musicTheme === 'arabian' ? 2400 : 5000, now);
+      hatEnv.gain.setValueAtTime(0.065, now);
+      hatEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
       hat.connect(hatFilter);
       hatFilter.connect(hatEnv);
       hatEnv.connect(this.musicGain);
       hat.start(now);
-      hat.stop(now + 0.05);
+      hat.stop(now + 0.055);
     }
 
-    // Anime/arcade lead arpeggio hook (sparse, catchy, never fatiguing)
-    const leadPattern: (number | null)[] = [
-      587.33, null, 698.46, 880.0, 783.99, null, 698.46, 659.25, // Bar 1 (Dm)
-      587.33, null, 466.16, 587.33, 698.46, null, 587.33, null, // Bar 2 (Bb)
-      523.25, null, 659.25, 783.99, 659.25, null, 587.33, 523.25, // Bar 3 (C)
-      440.0, null, 554.37, 659.25, 880.0, null, 783.99, 659.25, // Bar 4 (A)
-    ];
-    const leadFreq = leadPattern[step];
+    // 3. Theme-specific melodic lead hook
+    const leadPatterns: Record<RacingMusicTheme, (number | null)[]> = {
+      alpine: [
+        587.33, null, 698.46, 880.0, 783.99, null, 698.46, 659.25,
+        587.33, null, 466.16, 587.33, 698.46, null, 587.33, null,
+        523.25, null, 659.25, 783.99, 659.25, null, 587.33, 523.25,
+        440.0, null, 554.37, 659.25, 880.0, null, 783.99, 659.25,
+      ],
+      arabian: [
+        // Energetic D Hijaz (D, Eb, F#, G, A, Bb, C)
+        587.33, 622.25, 739.99, null, 783.99, 739.99, 622.25, 587.33,
+        622.25, null, 739.99, 880.0, 783.99, null, 739.99, 622.25,
+        587.33, 739.99, 880.0, 932.33, 880.0, 783.99, 739.99, null,
+        622.25, 587.33, 523.25, 587.33, 739.99, null, 587.33, null,
+      ],
+      cyber: [
+        // Tokyo / Dubai Neon Synthwave Arpeggio (E minor)
+        659.25, 783.99, 987.77, 1318.5, 987.77, 783.99, 659.25, 783.99,
+        523.25, 659.25, 783.99, 1046.5, 783.99, 659.25, 523.25, null,
+        587.33, 739.99, 880.0, 1174.66, 880.0, 739.99, 587.33, 739.99,
+        493.88, 659.25, 739.99, 987.77, 739.99, null, 659.25, null,
+      ],
+      volcanic: [
+        // Heavy Volcano Phrygian Power Riff
+        523.25, null, 554.37, 523.25, 466.16, null, 523.25, null,
+        554.37, 659.25, 554.37, null, 523.25, 466.16, 392.0, null,
+        523.25, null, 783.99, 698.46, 554.37, null, 523.25, 466.16,
+        554.37, null, 523.25, 466.16, 392.0, null, 523.25, null,
+      ],
+    };
+    const leadFreq = leadPatterns[this.musicTheme][step];
     if (leadFreq) {
       const lead = this.ctx.createOscillator();
       const leadFilter = this.ctx.createBiquadFilter();
       const leadEnv = this.ctx.createGain();
-      lead.type = 'triangle';
+      lead.type =
+        this.musicTheme === 'cyber'
+          ? 'sawtooth'
+          : this.musicTheme === 'volcanic'
+            ? 'square'
+            : 'triangle';
       lead.frequency.setValueAtTime(leadFreq, now);
       leadFilter.type = 'lowpass';
-      leadFilter.frequency.setValueAtTime(2200, now);
-      leadEnv.gain.setValueAtTime(0.18, now);
+      leadFilter.frequency.setValueAtTime(this.musicTheme === 'arabian' ? 2800 : 2100, now);
+      leadEnv.gain.setValueAtTime(this.musicTheme === 'cyber' ? 0.14 : 0.18, now);
       leadEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
       lead.connect(leadFilter);
       leadFilter.connect(leadEnv);

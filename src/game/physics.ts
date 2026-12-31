@@ -4,10 +4,13 @@ import { createStuntTracker, StuntTrackerState, updateStuntTracker } from './stu
 import type {
   BiomeConfig,
   BiomeId,
+  BreakableCrate,
   FloatingPopup,
   GadgetId,
   GameMode,
   GameOverReason,
+  GhostRecording,
+  GhostSample,
   InputState,
   Particle,
   SkidMarkSegment,
@@ -24,6 +27,7 @@ import type {
 
 export const GRAVITY = 880; // px/s^2
 export const INITIAL_TIME_ATTACK_SECONDS = 28;
+export const COMBO_DURATION = 5.5;
 const PARTICLE_POOL_SIZE = 320;
 const SKID_POOL_SIZE = 110;
 const ENDLESS_WEATHER_CYCLE: WeatherKind[] = ['clear', 'dust', 'rain', 'snow'];
@@ -39,6 +43,8 @@ export interface PhysicsCallbacks {
   onGemPickup?: (x: number, y: number) => void;
   onFuelPickup?: (x: number, y: number) => void;
   onCheckpointPassed?: (bonusSeconds: number, index: number) => void;
+  onBoostRamp?: () => void;
+  onCrateSmash?: (rewardCoins: number, kind: BreakableCrate['kind']) => void;
   onHardLanding?: (intensity: number) => void;
   onStuntLanded?: (events: StuntEvent[], x: number, y: number) => void;
   onNewBestPassed?: () => void;
@@ -64,6 +70,7 @@ export class GameSimulation {
   readonly equippedGadget: GadgetId;
   readonly stats: ReturnType<typeof computeEffectiveStats>;
   readonly previousBestMeters: number;
+  readonly ghostRecording: GhostRecording | null;
 
   body: VehicleBody;
   stunts: StuntTrackerState;
@@ -97,6 +104,15 @@ export class GameSimulation {
   flipSlowMoIsBackFlip = true;
   currentTimeScale = 1.0;
   private airborneFlipSlowMoTriggered = false;
+
+  // Stunt & Destruction Combo Multiplier (x1..x5) + Ghost Telemetry Recorder
+  comboCount = 0;
+  comboMultiplier = 1;
+  comboTimer = 0;
+  cratesSmashed = 0;
+  boostRampsHit = 0;
+  recordedGhostSamples: GhostSample[] = [];
+  private ghostSampleTimer = 0;
 
   // Anime Squash & Stretch spring + Impact Flash + Tire Skid Marks
   squashX = 1;
@@ -148,7 +164,8 @@ export class GameSimulation {
     seed?: number,
     previousBestMeters = 0,
     gameMode: GameMode = 'stages',
-    skinId: VehicleSkinId = 'stock'
+    skinId: VehicleSkinId = 'stock',
+    ghostRecording: GhostRecording | null = null
   ) {
     this.gameMode = gameMode;
     this.terrain = new TerrainWorld(biomeId, seed, gameMode);
@@ -160,6 +177,7 @@ export class GameSimulation {
     this.equippedGadget = equippedGadget;
     this.stats = computeEffectiveStats(vehicleId, upgrades, equippedGadget, gadgetLevels);
     this.previousBestMeters = Math.max(0, Math.floor(previousBestMeters));
+    this.ghostRecording = ghostRecording && ghostRecording.samples.length >= 2 ? ghostRecording : null;
 
     this.maxFuel = this.stats.fuelDuration;
     this.fuel = this.maxFuel;
@@ -805,26 +823,31 @@ export class GameSimulation {
       );
     }
     if (stuntEvents.length > 0) {
+      this.registerComboAction(stuntEvents.length);
       let totalBonus = 0;
       const scaledEvents: StuntEvent[] = stuntEvents.map((ev) => {
-        const scaledCoins =
+        const perkScaled =
           this.stats.stuntBonusMultiplier > 1
             ? Math.round(ev.bonusCoins * this.stats.stuntBonusMultiplier)
             : ev.bonusCoins;
+        const scaledCoins = perkScaled * this.comboMultiplier;
         return { ...ev, bonusCoins: scaledCoins };
       });
       if (this.stats.stuntBonusMultiplier > 1) {
         this.perkFlashTimer = Math.max(this.perkFlashTimer, 1.15);
+      }
+      if (this.equippedGadget === 'nitro') {
+        this.body.nitroCharge = Math.min(1, this.body.nitroCharge + 0.14 * this.comboMultiplier);
       }
       for (const ev of scaledEvents) {
         totalBonus += ev.bonusCoins;
         this.addPopup(
           this.body.x,
           this.body.y - 84,
-          ev.label,
+          this.comboMultiplier > 1 ? `${ev.label} ×${this.comboMultiplier}` : ev.label,
           '#FBBF24',
           `+${ev.bonusCoins} عملة`,
-          1.15
+          1.15 + Math.min(0.25, (this.comboMultiplier - 1) * 0.06)
         );
       }
       this.runCoins += totalBonus;
@@ -847,9 +870,30 @@ export class GameSimulation {
       callbacks.onStuntLanded?.(scaledEvents, this.body.x, this.body.y);
     }
 
-    // Collect coins & fuel cans
+    // Collect coins, fuel cans, Boost Ramps, Breakable Crates & record Ghost Racer telemetry
     if (!this.body.crashed) {
       this.updateCollectibles(simDt, callbacks);
+      this.updateRoadInteractions(simDt, callbacks);
+      this.recordGhostSample(dt);
+    } else {
+      this.comboCount = 0;
+      this.comboMultiplier = 1;
+      this.comboTimer = 0;
+    }
+
+    // Decay active Stunt Combo timer & grant bonus nitro recharge while combo is hot
+    if (this.comboTimer > 0 && !this.body.crashed) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboMultiplier >= 2 && this.equippedGadget === 'nitro' && !this.body.nitroActive) {
+        this.body.nitroCharge = Math.min(
+          1,
+          this.body.nitroCharge + dt * 0.035 * (this.comboMultiplier - 1)
+        );
+      }
+      if (this.comboTimer <= 0) {
+        this.comboCount = 0;
+        this.comboMultiplier = 1;
+      }
     }
 
     // Track distance
@@ -1624,6 +1668,213 @@ export class GameSimulation {
           }
         }
       }
+    }
+  }
+
+  registerComboAction(steps = 1): void {
+    this.comboCount += Math.max(1, steps);
+    this.comboMultiplier = Math.min(5, 1 + this.comboCount);
+    this.comboTimer = COMBO_DURATION;
+  }
+
+  private recordGhostSample(dt: number): void {
+    if (this.recordedGhostSamples.length >= 600) return;
+    this.ghostSampleTimer += dt;
+    if (this.recordedGhostSamples.length === 0 || this.ghostSampleTimer >= 0.12) {
+      this.ghostSampleTimer = 0;
+      this.recordedGhostSamples.push([
+        Math.round(this.elapsedTime * 100) / 100,
+        Math.round(this.body.x * 10) / 10,
+        Math.round(this.body.y * 10) / 10,
+        Math.round(this.body.angle * 1000) / 1000,
+      ]);
+    }
+  }
+
+  getGhostPose(): {
+    x: number;
+    y: number;
+    angle: number;
+    vehicleId: VehicleId;
+    distance: number;
+  } | null {
+    const rec = this.ghostRecording;
+    if (!rec || rec.samples.length < 2) return null;
+    const samples = rec.samples;
+    const t = this.elapsedTime;
+    const last = samples[samples.length - 1];
+    if (t >= last[0]) {
+      return {
+        x: last[1],
+        y: last[2],
+        angle: last[3],
+        vehicleId: rec.vehicleId,
+        distance: rec.distance,
+      };
+    }
+
+    // Binary search for bracketing ghost samples
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid][0] <= t) lo = mid;
+      else hi = mid;
+    }
+    const a = samples[lo];
+    const b = samples[hi];
+    const span = Math.max(0.0001, b[0] - a[0]);
+    const frac = Math.max(0, Math.min(1, (t - a[0]) / span));
+    // Shortest-angle interpolation so ghost flips smoothly
+    let dAng = b[3] - a[3];
+    while (dAng > Math.PI) dAng -= Math.PI * 2;
+    while (dAng < -Math.PI) dAng += Math.PI * 2;
+
+    return {
+      x: a[1] + (b[1] - a[1]) * frac,
+      y: a[2] + (b[2] - a[2]) * frac,
+      angle: a[3] + dAng * frac,
+      vehicleId: rec.vehicleId,
+      distance: rec.distance,
+    };
+  }
+
+  private updateRoadInteractions(dt: number, callbacks: PhysicsCallbacks): void {
+    const b = this.body;
+    const cfg = this.vehicleConfig;
+    const wheelClearance =
+      Math.max(cfg.rearWheelRadius, cfg.frontWheelRadius) + cfg.mountOffsetY + cfg.restSuspension * 0.5;
+    const vehicleCenterY = b.y + wheelClearance * 0.35;
+
+    // 1. Boost Ramps (Turbo Jump Pads)
+    for (let i = 0; i < this.terrain.boostRamps.length; i++) {
+      const ramp = this.terrain.boostRamps[i];
+      if (ramp.cooldown > 0) ramp.cooldown = Math.max(0, ramp.cooldown - dt);
+      if (ramp.flashTimer > 0) ramp.flashTimer = Math.max(0, ramp.flashTimer - dt);
+      if (ramp.cooldown > 0) continue;
+
+      if (Math.abs(b.x - ramp.x) < ramp.width * 0.58 && Math.abs(vehicleCenterY - (ramp.y - 24)) < 66) {
+        ramp.cooldown = 1.6;
+        ramp.flashTimer = 0.65;
+        this.boostRampsHit += 1;
+        this.registerComboAction(1);
+
+        const cosR = Math.cos(ramp.angle);
+        const sinR = Math.sin(ramp.angle);
+        const launchBoost = 250;
+        b.vx = Math.min(this.stats.maxSpeed * 1.4, Math.max(b.vx + cosR * launchBoost, 520));
+        b.vy = Math.min(b.vy + sinR * launchBoost - 145, -185);
+        b.omega -= 0.45; // slight heroic nose-up jump attitude
+        if (this.equippedGadget === 'nitro') {
+          b.nitroCharge = Math.min(1, b.nitroCharge + 0.22);
+        }
+
+        this.squashOffset = -0.1;
+        this.squashVel = -1.1;
+        this.impactFlash = Math.max(this.impactFlash, 0.9);
+        this.impactFlashColor = '#22D3EE';
+        this.trauma = Math.min(1, this.trauma + 0.34);
+
+        this.addPopup(
+          ramp.x,
+          ramp.y - 72,
+          this.comboMultiplier > 1 ? `منصة تسريع! ×${this.comboMultiplier}` : 'منصة تسريع! ⚡',
+          '#22D3EE',
+          '+22% نيترو',
+          1.2
+        );
+
+        for (let p = 0; p < 16; p++) {
+          this.spawnParticle(
+            ramp.x + (Math.random() - 0.5) * ramp.width * 0.7,
+            ramp.y - 6,
+            -cosR * (120 + Math.random() * 190),
+            -60 - Math.random() * 170,
+            5.5 + Math.random() * 3,
+            1,
+            p % 2 === 0 ? '#22D3EE' : '#FDE047',
+            0.34 + Math.random() * 0.14,
+            260,
+            'spark'
+          );
+        }
+        callbacks.onBoostRamp?.();
+      }
+    }
+
+    // 2. Breakable Crates & Nitro Barrels
+    const hitHalfW = cfg.chassisWidth * 0.58;
+    const hitHalfH = cfg.chassisHeight * 0.65 + wheelClearance * 0.65;
+    for (let i = 0; i < this.terrain.crates.length; i++) {
+      const crate = this.terrain.crates[i];
+      if (crate.broken) continue;
+      if (Math.abs(crate.x - b.x) > hitHalfW + crate.width * 0.55) continue;
+      if (Math.abs(crate.y - vehicleCenterY) > hitHalfH + crate.height * 0.65) continue;
+
+      crate.broken = true;
+      this.cratesSmashed += 1;
+      this.registerComboAction(1);
+
+      const reward = crate.rewardCoins * this.comboMultiplier;
+      this.runCoins += reward;
+      if (this.equippedGadget === 'nitro') {
+        b.nitroCharge = Math.min(1, b.nitroCharge + (crate.kind === 'barrel' ? 0.18 : 0.1));
+      }
+
+      this.trauma = Math.min(1, this.trauma + 0.24);
+      this.hitstop = Math.max(this.hitstop, 0.018);
+      this.squashOffset = Math.min(0.14, this.squashOffset + 0.055);
+      if (crate.kind === 'barrel') {
+        this.impactFlash = Math.max(this.impactFlash, 0.65);
+        this.impactFlashColor = '#FB923C';
+      }
+
+      this.addPopup(
+        crate.x,
+        crate.y - 42,
+        this.comboMultiplier > 1 ? `تحطيم ×${this.comboMultiplier}!` : 'تحطيم!',
+        crate.kind === 'supply' ? '#FACC15' : crate.kind === 'barrel' ? '#FB923C' : '#FDE68A',
+        `+${reward} عملة`,
+        1.08
+      );
+
+      const debrisPrimary =
+        crate.kind === 'barrel' ? '#EF4444' : crate.kind === 'supply' ? '#F59E0B' : '#B45309';
+      const debrisSecondary =
+        crate.kind === 'barrel' ? '#FDE047' : crate.kind === 'supply' ? '#FEF08A' : '#D97706';
+
+      for (let p = 0; p < 12; p++) {
+        this.spawnParticle(
+          crate.x + (Math.random() - 0.5) * 18,
+          crate.y + (Math.random() - 0.5) * 16,
+          b.vx * 0.45 + (Math.random() - 0.2) * 260,
+          -95 - Math.random() * 190,
+          5.5 + Math.random() * 4,
+          1.5,
+          p % 2 === 0 ? debrisPrimary : debrisSecondary,
+          0.48 + Math.random() * 0.22,
+          540,
+          p % 3 === 0 ? 'spark' : 'dirt'
+        );
+      }
+      if (crate.kind === 'barrel') {
+        for (let p = 0; p < 4; p++) {
+          this.spawnParticle(
+            crate.x + (Math.random() - 0.5) * 16,
+            crate.y - 4,
+            (Math.random() - 0.5) * 120,
+            -45 - Math.random() * 75,
+            8,
+            20,
+            '#FDBA74',
+            0.38,
+            -30,
+            'smoke'
+          );
+        }
+      }
+
+      callbacks.onCrateSmash?.(reward, crate.kind);
     }
   }
 

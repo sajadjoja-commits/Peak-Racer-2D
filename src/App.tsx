@@ -21,7 +21,7 @@ import {
 } from './game/ads';
 import { SoundEngine } from './game/audio';
 import { haptics } from './game/haptics';
-import { GameSimulation, INITIAL_TIME_ATTACK_SECONDS } from './game/physics';
+import { COMBO_DURATION, GameSimulation, INITIAL_TIME_ATTACK_SECONDS } from './game/physics';
 import {
   applyPurchaseRewardToSave,
   initializeBilling,
@@ -42,6 +42,7 @@ import {
   purchaseUpgradeWithGems,
   recordRunDailyMissionProgress,
   resetSaveData,
+  saveBestGhostForBiome,
   spendGemsForRevive,
   unlockBiomeWithGems,
   unlockOrEquipGadget,
@@ -110,6 +111,9 @@ function createInitialHud(save: SaveData): HudSnapshot {
     vehiclePerkAccent: vehicle.perk.accentColor,
     vehiclePerkFlashing: false,
     vehiclePerkCharges: vehicle.perk.id === 'gold_rollcage' ? 1 : null,
+    comboMultiplier: 1,
+    comboTimerRatio: 0,
+    hasGhost: Boolean(save.ghostsByBiome?.[save.selectedBiome]),
     stuntBanner: null,
   };
 }
@@ -295,6 +299,8 @@ export default function App() {
   const buildSimulation = useCallback((currentSave: SaveData) => {
     const prevBestMeters = getBestMetersForMode(currentSave);
     const activeSkin = currentSave.equippedSkins?.[currentSave.selectedVehicle] ?? 'stock';
+    const activeGhost = currentSave.ghostsByBiome?.[currentSave.selectedBiome] ?? null;
+    soundRef.current?.setMusicTheme(currentSave.selectedBiome);
     const sim = new GameSimulation(
       currentSave.selectedBiome,
       currentSave.selectedVehicle,
@@ -304,7 +310,8 @@ export default function App() {
       undefined,
       prevBestMeters,
       currentSave.selectedMode,
-      activeSkin
+      activeSkin,
+      activeGhost
     );
     simRef.current = sim;
     prevNitroActiveRef.current = false;
@@ -396,6 +403,13 @@ export default function App() {
       };
 
       updatedSave = recordRunDailyMissionProgress(updatedSave, summary);
+      updatedSave = saveBestGhostForBiome(
+        updatedSave,
+        curSave.selectedBiome,
+        curSave.selectedVehicle,
+        dist,
+        sim.recordedGhostSamples
+      );
 
       saveRef.current = updatedSave;
       persistSaveData(updatedSave);
@@ -1311,6 +1325,14 @@ export default function App() {
           timer: 1.5,
         };
       },
+      onBoostRamp: () => {
+        soundRef.current?.playBoostPad();
+        haptics.nitro();
+      },
+      onCrateSmash: () => {
+        soundRef.current?.playCrateSmash();
+        haptics.landing(0.42);
+      },
       onHardLanding: (intensity: number) => {
         soundRef.current?.playThud(intensity);
         haptics.landing(intensity);
@@ -1499,6 +1521,10 @@ export default function App() {
               vehiclePerkFlashing: sim.perkFlashTimer > 0,
               vehiclePerkCharges:
                 sim.stats.rollcageCharges > 0 ? sim.rollcageChargesRemaining : null,
+              comboMultiplier: sim.comboMultiplier,
+              comboTimerRatio:
+                COMBO_DURATION > 0 ? Math.max(0, Math.min(1, sim.comboTimer / COMBO_DURATION)) : 0,
+              hasGhost: sim.ghostRecording !== null,
               stuntBanner: stuntBannerRef.current
                 ? {
                     label: stuntBannerRef.current.label,

@@ -212,6 +212,14 @@ export interface GadgetConfig {
   accentColor: string;
 }
 
+export type GhostSample = [number, number, number, number]; // [t, x, y, angle]
+
+export interface GhostRecording {
+  distance: number;
+  vehicleId: VehicleId;
+  samples: GhostSample[];
+}
+
 export interface SaveData {
   coins: number;
   gems: number;
@@ -219,6 +227,7 @@ export interface SaveData {
   bestEndlessDistance: number;
   bestTimeAttackDistance: number;
   bestByBiome: Record<BiomeId, number>;
+  ghostsByBiome: Partial<Record<BiomeId, GhostRecording>>;
   selectedBiome: BiomeId;
   selectedMode: GameMode;
   unlockedBiomes: BiomeId[];
@@ -322,6 +331,27 @@ export interface FuelCanEntity {
   y: number;
   collected: boolean;
   bobPhase: number;
+}
+
+export interface BoostRamp {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  angle: number;
+  cooldown: number;
+  flashTimer: number;
+}
+
+export interface BreakableCrate {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: 'wood' | 'supply' | 'barrel';
+  broken: boolean;
+  rewardCoins: number;
 }
 
 export interface BridgeSpan {
@@ -452,5 +482,8 @@ export interface HudSnapshot {
   vehiclePerkAccent: string;
   vehiclePerkFlashing: boolean;
   vehiclePerkCharges: number | null;
+  comboMultiplier: number; // 1..5
+  comboTimerRatio: number; // 0..1
+  hasGhost: boolean;
   stuntBanner: { label: string; bonus: string; id: number } | null;
 }

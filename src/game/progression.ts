@@ -9,6 +9,8 @@ import type {
   GadgetId,
   GameMode,
   GameSettings,
+  GhostRecording,
+  GhostSample,
   GraphicsQuality,
   MilestoneConfig,
   RunSummary,
@@ -1003,6 +1005,7 @@ export function createDefaultSaveData(): SaveData {
       volcano: 0,
       tokyo: 0,
     },
+    ghostsByBiome: {},
     selectedBiome: 'highlands',
     selectedMode: 'stages',
     unlockedBiomes: ['highlands', 'baghdad'],
@@ -1738,6 +1741,34 @@ export function unlockSkinWithGems(
   };
 }
 
+export function saveBestGhostForBiome(
+  save: SaveData,
+  biomeId: BiomeId,
+  vehicleId: VehicleId,
+  distance: number,
+  samples: GhostSample[]
+): SaveData {
+  if (distance < 55 || samples.length < 4) return save;
+  const existing = save.ghostsByBiome?.[biomeId];
+  if (existing && existing.distance >= distance) return save;
+  // Cap serialized sample tuples at 480 to keep localStorage lightweight
+  const trimmed: GhostSample[] =
+    samples.length <= 480
+      ? samples
+      : samples.filter((_, idx) => idx % Math.ceil(samples.length / 480) === 0 || idx === samples.length - 1);
+  return {
+    ...save,
+    ghostsByBiome: {
+      ...(save.ghostsByBiome ?? {}),
+      [biomeId]: {
+        distance: Math.floor(distance),
+        vehicleId,
+        samples: trimmed,
+      },
+    },
+  };
+}
+
 export function parseSaveData(raw: string | null): SaveData {
   const def = createDefaultSaveData();
   if (!raw) return def;
@@ -1924,6 +1955,41 @@ export function parseSaveData(raw: string | null): SaveData {
         volcano: Number(parsed.bestByBiome?.volcano ?? 0) || 0,
         tokyo: Number(parsed.bestByBiome?.tokyo ?? 0) || 0,
       },
+      ghostsByBiome: (() => {
+        const out: Partial<Record<BiomeId, GhostRecording>> = {};
+        const rawGhosts = parsed.ghostsByBiome as Record<string, unknown> | undefined;
+        if (!rawGhosts || typeof rawGhosts !== 'object') return out;
+        for (const [bKey, val] of Object.entries(rawGhosts)) {
+          if (!(bKey in BIOMES) || !val || typeof val !== 'object') continue;
+          const rec = val as Partial<GhostRecording>;
+          if (
+            typeof rec.distance === 'number' &&
+            Number.isFinite(rec.distance) &&
+            rec.vehicleId &&
+            rec.vehicleId in VEHICLES &&
+            Array.isArray(rec.samples)
+          ) {
+            const cleanSamples: GhostSample[] = [];
+            for (const s of rec.samples) {
+              if (
+                Array.isArray(s) &&
+                s.length === 4 &&
+                s.every((n) => typeof n === 'number' && Number.isFinite(n))
+              ) {
+                cleanSamples.push([s[0], s[1], s[2], s[3]]);
+              }
+            }
+            if (cleanSamples.length >= 2) {
+              out[bKey as BiomeId] = {
+                distance: Math.max(0, Math.floor(rec.distance)),
+                vehicleId: rec.vehicleId,
+                samples: cleanSamples.slice(0, 500),
+              };
+            }
+          }
+        }
+        return out;
+      })(),
       selectedBiome,
       selectedMode,
       unlockedBiomes,

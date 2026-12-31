@@ -27,6 +27,7 @@ import {
   purchaseUpgradeWithGems,
   recordRunDailyMissionProgress,
   resetSaveData,
+  saveBestGhostForBiome,
   spendGemsForRevive,
   unlockBiomeWithGems,
   unlockOrEquipGadget,
@@ -403,6 +404,51 @@ test('vehicle paint & decal skins unlock via coins or gems, equip per vehicle, a
   assert.equal(boughtGems.gems, 10 - VEHICLE_SKINS.tokyo_cyber.costGems);
   assert.equal(boughtGems.equippedSkins.rally, 'tokyo_cyber');
   assert.equal(boughtGems.equippedSkins.buggy, 'crimson_drift');
+});
+
+test('saveBestGhostForBiome stores best run per biome, caps samples, and sanitizes cleanly through parseSaveData', () => {
+  const base = createDefaultSaveData();
+  const sampleRun: [number, number, number, number][] = [
+    [0, 120, 400, 0],
+    [0.2, 200, 390, -0.1],
+    [0.4, 290, 385, 0.05],
+    [0.6, 380, 395, 0.12],
+  ];
+
+  // Distance below 55m threshold is ignored
+  const ignoredShort = saveBestGhostForBiome(base, 'baghdad', 'buggy', 40, sampleRun);
+  assert.equal(ignoredShort.ghostsByBiome.baghdad, undefined);
+
+  // Valid run saves ghost
+  const saved = saveBestGhostForBiome(base, 'baghdad', 'rally', 180, sampleRun);
+  assert.equal(saved.ghostsByBiome.baghdad?.distance, 180);
+  assert.equal(saved.ghostsByBiome.baghdad?.vehicleId, 'rally');
+  assert.equal(saved.ghostsByBiome.baghdad?.samples.length, 4);
+
+  // Shorter run does not overwrite existing better ghost
+  const notOverwritten = saveBestGhostForBiome(saved, 'baghdad', 'buggy', 120, sampleRun);
+  assert.equal(notOverwritten.ghostsByBiome.baghdad?.distance, 180);
+
+  // Longer run replaces ghost and caps huge recordings <= 480 samples
+  const hugeSamples: [number, number, number, number][] = Array.from({ length: 650 }, (_, i) => [
+    i * 0.12,
+    100 + i * 20,
+    380,
+    0,
+  ]);
+  const replaced = saveBestGhostForBiome(saved, 'baghdad', 'monster', 420, hugeSamples);
+  assert.equal(replaced.ghostsByBiome.baghdad?.distance, 420);
+  assert.equal(replaced.ghostsByBiome.baghdad?.vehicleId, 'monster');
+  assert.ok((replaced.ghostsByBiome.baghdad?.samples.length ?? 0) <= 480);
+
+  // Round-trip through parseSaveData keeps valid ghost & strips corrupt entries
+  const serialized = JSON.parse(JSON.stringify(replaced));
+  serialized.ghostsByBiome.invalid_biome = { distance: 999, vehicleId: 'buggy', samples: sampleRun };
+  serialized.ghostsByBiome.dubai = { distance: 200, vehicleId: 'nonexistent', samples: sampleRun };
+  const restored = parseSaveData(JSON.stringify(serialized));
+  assert.equal(restored.ghostsByBiome.baghdad?.distance, 420);
+  assert.equal(restored.ghostsByBiome.dubai, undefined);
+  assert.equal((restored.ghostsByBiome as Record<string, unknown>).invalid_biome, undefined);
 });
 
 

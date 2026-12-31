@@ -425,5 +425,111 @@ test('anime squash-stretch spring, impact flash, and persistent tire skid marks 
   assert.ok(activeSkids > 0, `nitro launch should lay down persistent tire skid marks, got ${activeSkids}`);
 });
 
+test('Boost Ramps launch vehicle forward/upward, refill nitro, and increment combo multiplier', () => {
+  const sim = new GameSimulation('highlands', 'rally', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+
+  sim.terrain.ensureGenerated(4000);
+  const ramp = sim.terrain.boostRamps[0];
+  assert.ok(ramp, 'terrain should generate boost ramps along the course');
+
+  sim.body.x = ramp.x;
+  sim.body.y = ramp.y - 24;
+  sim.body.vx = 180;
+  sim.body.vy = 0;
+  sim.body.nitroCharge = 0.25;
+
+  let boostFired = false;
+  sim.step(1 / 60, { gas: true, brake: false, nitro: false }, {
+    onBoostRamp: () => {
+      boostFired = true;
+    },
+  });
+
+  assert.equal(boostFired, true, 'crossing boost ramp should fire onBoostRamp callback');
+  assert.equal(sim.boostRampsHit, 1);
+  assert.ok(sim.body.vx >= 480, `boost ramp should accelerate vx strongly, got ${sim.body.vx}`);
+  assert.ok(sim.body.vy <= -150, `boost ramp should launch vehicle upward, got vy=${sim.body.vy}`);
+  assert.ok(sim.body.nitroCharge >= 0.45, `boost ramp should refill +22% nitro, got ${sim.body.nitroCharge}`);
+  assert.equal(sim.comboMultiplier, 2, 'first combo action should bump comboMultiplier to x2');
+});
+
+test('Breakable Crates shatter on impact, award combo-scaled coins, and refill nitro', () => {
+  const sim = new GameSimulation('baghdad', 'monster', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+
+  sim.terrain.ensureGenerated(4000);
+  const crate = sim.terrain.crates[0];
+  assert.ok(crate, 'terrain should generate breakable crates');
+
+  sim.body.x = crate.x;
+  sim.body.y = crate.y - 10;
+  sim.body.vx = 240;
+  sim.body.nitroCharge = 0.3;
+
+  let smashCoins = 0;
+  let smashKind: string | null = null;
+  sim.step(1 / 60, { gas: true, brake: false, nitro: false }, {
+    onCrateSmash: (rewardCoins, kind) => {
+      smashCoins = rewardCoins;
+      smashKind = kind;
+    },
+  });
+
+  assert.equal(crate.broken, true, 'crate should be marked broken');
+  assert.equal(sim.cratesSmashed, 1);
+  assert.ok(smashCoins >= crate.rewardCoins, 'smashed crate should award at least base coins');
+  assert.equal(smashKind, crate.kind);
+  assert.ok(sim.runCoins >= smashCoins, 'runCoins should include smashed crate reward');
+  assert.ok(sim.comboMultiplier >= 2, 'smashing a crate should trigger combo multiplier');
+  assert.ok(sim.comboTimer > 4.5, 'combo timer should reset to full duration');
+});
+
+test('Ghost Racer records telemetry during runs and smoothly interpolates saved ghost poses', () => {
+  const savedGhost = {
+    distance: 260,
+    vehicleId: 'rally' as const,
+    samples: [
+      [0, 100, 300, 0] as [number, number, number, number],
+      [1, 300, 260, -0.4] as [number, number, number, number],
+      [2, 500, 280, 0.2] as [number, number, number, number],
+    ],
+  };
+
+  const sim = new GameSimulation(
+    'dubai',
+    'buggy',
+    createDefaultUpgrades(),
+    'nitro',
+    { nitro: 1, magnet: 1, glider: 1 },
+    undefined,
+    260,
+    'stages',
+    'stock',
+    savedGhost
+  );
+
+  for (let i = 0; i < 30; i++) {
+    sim.step(1 / 60, { gas: true, brake: false, nitro: false });
+  }
+
+  assert.ok(
+    sim.recordedGhostSamples.length >= 4,
+    `simulation should record periodic ghost samples, got ${sim.recordedGhostSamples.length}`
+  );
+
+  const pose = sim.getGhostPose();
+  assert.ok(pose !== null, 'getGhostPose should return interpolated pose for active ghost');
+  assert.equal(pose.vehicleId, 'rally');
+  assert.ok(pose.x > 180 && pose.x < 220, `at t=0.5s ghost x should interpolate near 200, got ${pose.x}`);
+  assert.ok(pose.y > 270 && pose.y < 290, `at t=0.5s ghost y should interpolate near 280, got ${pose.y}`);
+});
+
 
 

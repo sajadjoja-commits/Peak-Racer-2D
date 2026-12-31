@@ -234,6 +234,34 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                 )}
               </div>
 
+              {hud.comboMultiplier >= 2 && (
+                <div
+                  dir="rtl"
+                  data-testid="hud-combo-badge"
+                  className="flex items-center gap-1.5 rounded-full border border-amber-300/75 bg-gradient-to-l from-amber-500/35 to-rose-500/30 px-2.5 py-0.5 text-[10px] font-black text-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.4)]"
+                >
+                  <span className="font-mono-num text-xs text-white" dir="ltr">
+                    ×{hud.comboMultiplier}
+                  </span>
+                  <span>كومبو</span>
+                  <div className="h-1 w-9 overflow-hidden rounded-full bg-slate-900/90">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-amber-300 to-rose-400"
+                      style={{ width: `${Math.round(hud.comboTimerRatio * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {hud.hasGhost && (
+                <span
+                  dir="rtl"
+                  className="rounded-full border border-sky-400/50 bg-sky-500/18 px-2 py-0.5 text-[9px] font-black text-sky-200"
+                >
+                  شبح نشط
+                </span>
+              )}
+
               {hud.shieldActive && (
                 <span
                   dir="rtl"

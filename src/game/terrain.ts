@@ -1,6 +1,8 @@
 import { BIOMES } from './progression';
 import type {
   BiomeId,
+  BoostRamp,
+  BreakableCrate,
   BridgeSpan,
   CheckpointGate,
   CoinEntity,
@@ -46,6 +48,8 @@ export class TerrainWorld {
   readonly gems: GemEntity[] = [];
   readonly checkpoints: CheckpointGate[] = [];
   readonly fuelCans: FuelCanEntity[] = [];
+  readonly boostRamps: BoostRamp[] = [];
+  readonly crates: BreakableCrate[] = [];
   readonly props: TerrainProp[] = [];
 
   private generatedUntilX = -600;
@@ -53,6 +57,8 @@ export class TerrainWorld {
   private nextFuelMeter = 215;
   private nextCoinClusterMeter = 14;
   private nextGemMeter = 420;
+  private nextBoostRampMeter = 72;
+  private nextCrateMeter = 44;
   private nextCheckpointIndex = 1;
   private nextPropX = -320;
   private nextEntityId = 1;
@@ -434,6 +440,75 @@ export class TerrainWorld {
         });
       }
       this.nextPropX += 85 + hash1D(px * 0.013, this.seed + 787) * 125;
+    }
+
+    // 6b. Interactive Boost Ramps (neon turbo jump pads aligned along slopes)
+    while (this.nextBoostRampMeter * PIXELS_PER_METER <= horizonX) {
+      const rx = this.nextBoostRampMeter * PIXELS_PER_METER;
+      const inBridge = this.getBridgeAt(rx) !== null;
+      const nearFinish = this.hasFinishLine && Math.abs(rx - this.finishX) < 220;
+      const nearFuel = this.fuelCans.some((fc) => Math.abs(fc.x - rx) < 85);
+      if (!inBridge && !nearFinish && !nearFuel) {
+        const ry = this.getSurfaceHeight(rx);
+        const norm = this.getSurfaceNormal(rx);
+        const slopeAngle = Math.atan2(norm.nx, -norm.ny);
+        this.boostRamps.push({
+          id: this.nextEntityId++,
+          x: rx,
+          y: ry,
+          width: 92,
+          angle: Math.max(-0.55, Math.min(0.45, slopeAngle - 0.06)),
+          cooldown: 0,
+          flashTimer: 0,
+        });
+      }
+      const rampGap = 105 + Math.round(hash1D(this.nextBoostRampMeter, this.seed + 863) * 38);
+      this.nextBoostRampMeter += rampGap;
+    }
+
+    // 6c. Breakable Wooden/Supply Crates & Nitro Barrels along the track
+    while (this.nextCrateMeter * PIXELS_PER_METER <= horizonX) {
+      const cx = this.nextCrateMeter * PIXELS_PER_METER;
+      const inBridge = this.getBridgeAt(cx) !== null;
+      const nearFinish = this.hasFinishLine && Math.abs(cx - this.finishX) < 160;
+      const nearFuel = this.fuelCans.some((fc) => Math.abs(fc.x - cx) < 70);
+      const nearRamp = this.boostRamps.some((rp) => Math.abs(rp.x - cx) < 110);
+      if (!inBridge && !nearFinish && !nearFuel && !nearRamp) {
+        const roll = hash1D(this.nextCrateMeter, this.seed + 911);
+        const kind: BreakableCrate['kind'] =
+          roll < 0.48 ? 'wood' : roll < 0.8 ? 'supply' : 'barrel';
+        const w = kind === 'barrel' ? 24 : 30;
+        const h = kind === 'barrel' ? 32 : 30;
+        const rewardCoins = kind === 'supply' ? 45 : kind === 'barrel' ? 35 : 30;
+        const cy = this.getSurfaceHeight(cx) - h * 0.5;
+        this.crates.push({
+          id: this.nextEntityId++,
+          x: cx,
+          y: cy,
+          width: w,
+          height: h,
+          kind,
+          broken: false,
+          rewardCoins,
+        });
+
+        // 38% chance to spawn a second crate right beside it for satisfying double-smash!
+        if (hash1D(this.nextCrateMeter + 19, this.seed + 947) < 0.38) {
+          const cx2 = cx + w + 4;
+          this.crates.push({
+            id: this.nextEntityId++,
+            x: cx2,
+            y: this.getSurfaceHeight(cx2) - h * 0.5,
+            width: w,
+            height: h,
+            kind,
+            broken: false,
+            rewardCoins,
+          });
+        }
+      }
+      const crateGap = 64 + Math.round(hash1D(this.nextCrateMeter, this.seed + 971) * 34);
+      this.nextCrateMeter += crateGap;
     }
 
     this.generatedUntilX = horizonX;

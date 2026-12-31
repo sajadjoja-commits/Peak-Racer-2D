@@ -516,6 +516,10 @@ export class GameRenderer {
     // 5b. Persistent Tire Skid Marks (rubber, mud, sand, snow & neon trails)
     this.drawSkidMarks(ctx, sim, minX, maxX);
 
+    // 5c. Interactive Boost Ramps & Breakable Crates
+    this.drawBoostRamps(ctx, sim, minX, maxX, t);
+    this.drawBreakableCrates(ctx, sim, minX, maxX, t);
+
     // 6. Painted Wood-Grain 100m Distance Signs, Best Distance Ghost Flag, Checkpoints & Finish Archway
     this.drawDistanceSigns(ctx, sim, minX, maxX);
     this.drawBestDistanceFlag(ctx, sim, minX, maxX, t);
@@ -526,6 +530,9 @@ export class GameRenderer {
 
     // 7. Collectibles (3D spinning shimmering coins, pulsing red beacon fuel cans & rare gems)
     this.drawCollectibles(ctx, sim, minX, maxX, t);
+
+    // 7b. Translucent Holographic Ghost Racer (replay of player's best run on this stage)
+    this.drawGhostRacer(ctx, sim, t);
 
     // 8. Soft Dynamic Sloped Ground Shadow (reacts to jump altitude)
     this.drawVehicleGroundShadow(ctx, sim);
@@ -558,6 +565,9 @@ export class GameRenderer {
 
     this.updateDriverScarf(sim.body, sim.vehicleConfig, dt, t);
     this.updateAndDrawVisualFx(ctx, sim, biome, dt, t);
+    if (sim.comboMultiplier >= 2 && !sim.body.crashed) {
+      this.drawComboAura(ctx, sim, t);
+    }
     this.drawVehicle(
       ctx,
       sim.body,
@@ -652,6 +662,230 @@ export class GameRenderer {
       ctx.fillStyle = 'rgba(130, 18, 18, 0.22)';
       ctx.fillRect(0, 0, width, height);
     }
+  }
+
+  private drawBoostRamps(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    const ramps = sim.terrain.boostRamps;
+    for (let i = 0; i < ramps.length; i++) {
+      const ramp = ramps[i];
+      if (ramp.x + ramp.width < minX || ramp.x - ramp.width > maxX) continue;
+      const hw = ramp.width * 0.5;
+      const flash = ramp.flashTimer > 0 ? 1 : 0;
+
+      ctx.save();
+      ctx.translate(ramp.x, ramp.y);
+      ctx.rotate(ramp.angle);
+
+      // Sloped steel launch wedge base with crisp ink contour
+      ctx.fillStyle = flash ? '#0E7490' : '#0F172A';
+      ctx.strokeStyle = '#070B12';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 5);
+      ctx.lineTo(hw, -10);
+      ctx.lineTo(hw, 6);
+      ctx.lineTo(-hw, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Top glowing neon speed strip
+      ctx.strokeStyle = flash ? '#FEF08A' : '#22D3EE';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 3, 3);
+      ctx.lineTo(hw - 2, -11);
+      ctx.stroke();
+
+      // Animated scrolling turbo chevrons (>>>)
+      const shift = (time * 3.4) % 1;
+      ctx.strokeStyle = flash ? '#FFFFFF' : '#38BDF8';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let c = 0; c < 3; c++) {
+        const u = ((c / 3) + shift) % 1;
+        const cx = -hw * 0.72 + u * (hw * 1.44);
+        const cy = 2 - u * 12;
+        ctx.globalAlpha = 0.4 + Math.sin(u * Math.PI) * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 5, cy - 5);
+        ctx.lineTo(cx + 2, cy - 1);
+        ctx.lineTo(cx - 4, cy + 4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawBreakableCrates(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    const crates = sim.terrain.crates;
+    for (let i = 0; i < crates.length; i++) {
+      const c = crates[i];
+      if (c.broken) continue;
+      if (c.x + c.width < minX || c.x - c.width > maxX) continue;
+      const hw = c.width * 0.5;
+      const hh = c.height * 0.5;
+
+      ctx.save();
+      ctx.translate(c.x, c.y);
+
+      if (c.kind === 'barrel') {
+        // Stylized crimson nitro hazard barrel with glowing amber band
+        ctx.fillStyle = '#DC2626';
+        ctx.strokeStyle = '#090D14';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(-hw, -hh, c.width, c.height, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Hazard stripe & lightning bolt
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(-hw + 2, -4, c.width - 4, 8);
+        ctx.fillStyle = '#090D14';
+        ctx.beginPath();
+        ctx.moveTo(2, -4);
+        ctx.lineTo(-3, 0.5);
+        ctx.lineTo(0.5, 0.5);
+        ctx.lineTo(-2, 4);
+        ctx.lineTo(3.5, -0.5);
+        ctx.lineTo(0, -0.5);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Hand-inked wooden or golden supply crate with diagonal cross-brace
+        const isSupply = c.kind === 'supply';
+        ctx.fillStyle = isSupply ? '#D97706' : '#92400E';
+        ctx.strokeStyle = '#090D14';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(-hw, -hh, c.width, c.height, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner panel + diagonal plank brace
+        ctx.fillStyle = isSupply ? '#F59E0B' : '#B45309';
+        ctx.fillRect(-hw + 4, -hh + 4, c.width - 8, c.height - 8);
+        ctx.strokeStyle = isSupply ? '#FEF08A' : '#78350F';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-hw + 4, -hh + 4);
+        ctx.lineTo(hw - 4, hh - 4);
+        ctx.moveTo(hw - 4, -hh + 4);
+        ctx.lineTo(-hw + 4, hh - 4);
+        ctx.stroke();
+
+        if (isSupply) {
+          // Pulsing gold coin emblem in center of supply crate
+          const pulse = 0.8 + Math.sin(time * 7 + c.id) * 0.2;
+          ctx.fillStyle = '#FEF08A';
+          ctx.globalAlpha = pulse;
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawGhostRacer(ctx: CanvasRenderingContext2D, sim: GameSimulation, time: number): void {
+    const pose = sim.getGhostPose();
+    if (!pose) return;
+    const cfg = VEHICLES[pose.vehicleId];
+    const pulse = 0.36 + Math.sin(time * 6) * 0.08;
+    const hw = cfg.chassisWidth * 0.5;
+    const hh = cfg.chassisHeight * 0.5;
+
+    ctx.save();
+    ctx.translate(pose.x, pose.y);
+
+    // Floating Arabic Ghost Racer badge upright above hologram
+    ctx.save();
+    ctx.translate(0, -hh - 28);
+    ctx.fillStyle = 'rgba(8, 24, 38, 0.72)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-36, -11, 72, 18, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#7DD3FC';
+    ctx.font = '800 10px "Cairo", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('شبحك (الأفضل)', 0, -2);
+    ctx.restore();
+
+    // Holographic Ghost Car Silhouette
+    ctx.rotate(pose.angle);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#38BDF8';
+    ctx.strokeStyle = '#E0F2FE';
+    ctx.lineWidth = 2.2;
+
+    // Chassis silhouette
+    ctx.beginPath();
+    ctx.roundRect(-hw, -hh * 0.65, cfg.chassisWidth, cfg.chassisHeight * 0.9, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cabin / roll-cage arch silhouette
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.52, -hh * 0.65);
+    ctx.lineTo(-hw * 0.25, -hh * 1.45);
+    ctx.lineTo(hw * 0.28, -hh * 1.45);
+    ctx.lineTo(hw * 0.56, -hh * 0.65);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Holographic Ghost Wheels
+    const wheelY = cfg.mountOffsetY + cfg.restSuspension * 0.75;
+    for (const [wx, wr] of [
+      [-cfg.wheelBaseHalf, cfg.rearWheelRadius],
+      [cfg.wheelBaseHalf, cfg.frontWheelRadius],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(wx, wheelY, wr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawComboAura(ctx: CanvasRenderingContext2D, sim: GameSimulation, time: number): void {
+    const mult = sim.comboMultiplier;
+    const color =
+      mult >= 5 ? '#EC4899' : mult >= 4 ? '#22D3EE' : mult >= 3 ? '#F97316' : '#FACC15';
+    const r = sim.vehicleConfig.chassisWidth * (0.62 + (mult - 2) * 0.04);
+    const pulse = 0.55 + Math.sin(time * (10 + mult * 2)) * 0.25;
+
+    ctx.save();
+    ctx.translate(sim.body.x, sim.body.y - 4);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.38 * pulse;
+    ctx.lineWidth = 2.2 + mult * 0.5;
+    ctx.setLineDash([12, 8]);
+    ctx.rotate(time * (2.2 + mult * 0.6));
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   private drawSkidMarks(

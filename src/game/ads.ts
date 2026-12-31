@@ -8,7 +8,8 @@ export const UNITY_ADS_CONFIG = {
     interstitial: 'BP_Interstitial_Android',
   },
   testMode: true,
-  interstitialEveryRuns: 3,
+  interstitialEveryRuns: 4,
+  interstitialCooldownMs: 120_000,
   freeGemCooldownMs: 60_000,
   mockDurationMs: 2_000,
 } as const;
@@ -65,6 +66,7 @@ interface CapacitorBridgeWindow extends Window {
 
 const FREE_GEM_COOLDOWN_KEY = 'peak_racer_free_gem_ad_ts_v1';
 const RUN_COUNTER_KEY = 'peak_racer_ad_run_count_v1';
+const LAST_AD_SHOWN_KEY = 'peak_racer_last_ad_shown_ts_v1';
 
 // Official Capacitor 8 plugin proxy (automatically binds to UnityAdsPlugin.java on Android)
 let registeredCapacitorUnityAds: NativeUnityAdsPlugin | null = null;
@@ -147,14 +149,18 @@ export async function getNativeUnityAdsStatus(): Promise<UnityAdsStatusSnapshot>
   }
 }
 
-/** Pure helper: returns true strictly on every Nth finished run or crash (default: 3), unless remove_ads is owned. */
+/** Pure helper: returns true only on every Nth completed run (default: 4) AND after cooldown elapsed, unless remove_ads is owned. */
 export function shouldTriggerInterstitial(
   completedRunsCount: number,
   interval: number = UNITY_ADS_CONFIG.interstitialEveryRuns,
-  removeAdsOwned = false
+  removeAdsOwned = false,
+  lastAdShownMs = 0,
+  nowMs: number = Date.now(),
+  cooldownMs: number = UNITY_ADS_CONFIG.interstitialCooldownMs
 ): boolean {
   if (removeAdsOwned) return false;
   if (completedRunsCount <= 0 || interval <= 0) return false;
+  if (lastAdShownMs > 0 && nowMs - lastAdShownMs < cooldownMs) return false;
   return completedRunsCount % interval === 0;
 }
 
@@ -414,6 +420,33 @@ function runMockAdOverlay(
   });
 }
 
+let memoryLastAdShownMs = 0;
+
+function getLastAdShownTimestamp(): number {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = Number(window.sessionStorage.getItem(LAST_AD_SHOWN_KEY) || '0');
+      if (Number.isFinite(raw) && raw > memoryLastAdShownMs) {
+        memoryLastAdShownMs = raw;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return memoryLastAdShownMs;
+}
+
+function markAdShownNow(nowMs: number = Date.now()): void {
+  memoryLastAdShownMs = nowMs;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(LAST_AD_SHOWN_KEY, String(nowMs));
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
  * Loads and shows the Rewarded Video placement (`BP_Rewarded_Android`).
  * Uses native UnityAdsPlugin on Capacitor Android, or a 2-second mock preview on web browsers.
@@ -427,13 +460,18 @@ export function showRewardedAd(label = 'جاري عرض إعلان المكاف�
   const run = (async (): Promise<AdShowResult> => {
     if (isNativeAndroidRuntime()) {
       const nativeRes = await runNativePlacement('rewarded', placementId);
-      if (nativeRes) return nativeRes;
+      if (nativeRes) {
+        if (nativeRes.shown) markAdShownNow();
+        return nativeRes;
+      }
       const msg = 'UnityAds native plugin unavailable on Android runtime';
       lastAdError = msg;
       console.error('[UnityAds]', msg);
       return { shown: false, rewarded: false, mode: 'skipped', placementId, error: msg };
     }
-    return runMockAdOverlay('rewarded', placementId, label);
+    const res = await runMockAdOverlay('rewarded', placementId, label);
+    if (res.shown) markAdShownNow();
+    return res;
   })();
 
   activeAdPromise = run.finally(() => {
@@ -458,13 +496,18 @@ export function showInterstitialAd(): Promise<AdShowResult> {
   const run = (async (): Promise<AdShowResult> => {
     if (isNativeAndroidRuntime()) {
       const nativeRes = await runNativePlacement('interstitial', placementId);
-      if (nativeRes) return nativeRes;
+      if (nativeRes) {
+        if (nativeRes.shown) markAdShownNow();
+        return nativeRes;
+      }
       const msg = 'UnityAds native plugin unavailable on Android runtime';
       lastAdError = msg;
       console.error('[UnityAds]', msg);
       return { shown: false, rewarded: false, mode: 'skipped', placementId, error: msg };
     }
-    return runMockAdOverlay('interstitial', placementId, 'فاصل إعلاني قصير');
+    const res = await runMockAdOverlay('interstitial', placementId, 'فاصل إعلاني قصير');
+    if (res.shown) markAdShownNow();
+    return res;
   })();
 
   activeAdPromise = run.finally(() => {
@@ -474,15 +517,26 @@ export function showInterstitialAd(): Promise<AdShowResult> {
 }
 
 /**
- * Call once at the end of each finished run or crash (never mid-race).
- * Triggers `BP_Interstitial_Android` cleanly on every 3rd completed run unless `remove_ads` is owned.
+ * Call ONLY when transitioning out of a finished run (Play Again / Main Menu — never abruptly on crash).
+ * Triggers `BP_Interstitial_Android` on every 4th finished run AND only if >= 2 minutes elapsed
+ * since the last interstitial or rewarded ad, unless `remove_ads` is owned.
  */
 export function recordRunEndAndMaybeShowInterstitial(): Promise<AdShowResult | null> {
   if (hasRemoveAds()) {
     return Promise.resolve(null);
   }
   const count = incrementFinishedRunCount();
-  if (!shouldTriggerInterstitial(count, UNITY_ADS_CONFIG.interstitialEveryRuns, false)) {
+  const lastShown = getLastAdShownTimestamp();
+  if (
+    !shouldTriggerInterstitial(
+      count,
+      UNITY_ADS_CONFIG.interstitialEveryRuns,
+      false,
+      lastShown,
+      Date.now(),
+      UNITY_ADS_CONFIG.interstitialCooldownMs
+    )
+  ) {
     return Promise.resolve(null);
   }
   return showInterstitialAd();

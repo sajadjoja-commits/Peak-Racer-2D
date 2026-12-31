@@ -98,39 +98,60 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           alt={mode === 'boot' ? 'قمة السرعة' : biome.name}
           className="loading-kenburns h-full w-full object-cover object-center"
         />
-        {/* Clean Cinematic Bottom Gradient Scrim (no boxes or frames) */}
+        {/* Cinematic Radial Vignette & Smooth Bottom Scrim (zero boxes or frames) */}
         <div
-          className="absolute inset-0 bg-gradient-to-t from-[#04070e] via-[#060b14]/35 to-[#04070e]/35"
+          className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_38%,rgba(3,6,14,0.72)_100%)]"
+          aria-hidden="true"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-t from-[#03060d] via-[#050a14]/45 to-transparent"
+          aria-hidden="true"
+        />
+        {/* Soft Ambient Horizon Accent Glow matching active stage */}
+        <div
+          className="absolute inset-x-0 bottom-0 h-44 opacity-30 blur-3xl"
+          style={{
+            background:
+              mode === 'boot'
+                ? 'radial-gradient(ellipse at 50% 100%, #F59E0B, transparent 70%)'
+                : `radial-gradient(ellipse at 50% 100%, ${biome.accentHex}, transparent 70%)`,
+          }}
           aria-hidden="true"
         />
       </div>
 
       {/* Clean Minimal Title Lockup */}
-      <div className="relative z-10 mx-auto mb-5 flex w-full max-w-2xl flex-col items-center px-6 text-center sm:mb-7 [@media(max-height:460px)]:mb-3.5">
+      <div className="relative z-10 mx-auto mb-5 flex w-full max-w-2xl flex-col items-center px-6 text-center sm:mb-7 [@media(max-height:460px)]:mb-3">
         {mode === 'boot' ? (
           <>
             <h1
-              className="font-display bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#EA580C] bg-clip-text text-4xl font-black leading-tight text-transparent sm:text-6xl lg:text-7xl [@media(max-height:460px)]:text-3xl"
-              style={{ filter: 'drop-shadow(0 8px 24px rgba(0, 0, 0, 0.92))' }}
+              className="font-display bg-gradient-to-b from-[#FFFDF2] via-[#FDE047] to-[#EA580C] bg-clip-text text-4xl font-black leading-tight text-transparent sm:text-6xl lg:text-7xl [@media(max-height:460px)]:text-3xl"
+              style={{
+                filter:
+                  'drop-shadow(0 6px 20px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 26px rgba(245, 158, 11, 0.35))',
+              }}
             >
               قمة السرعة
             </h1>
-            <div className="mt-1 flex items-center justify-center gap-3">
-              <span className="h-[2px] w-9 rounded-full bg-gradient-to-l from-amber-400 to-transparent sm:w-12" />
-              <span className="font-mono-num text-[11px] font-black tracking-[0.34em] text-amber-100/95 hud-text-shadow sm:text-sm">
+            <div className="mt-1.5 flex items-center justify-center gap-3.5">
+              <span className="h-[1.5px] w-12 rounded-full bg-gradient-to-l from-amber-300 via-amber-500/70 to-transparent sm:w-16" />
+              <span className="font-mono-num text-[11px] font-black tracking-[0.38em] text-amber-100/95 hud-text-shadow sm:text-sm">
                 PEAK RACER
               </span>
-              <span className="h-[2px] w-9 rounded-full bg-gradient-to-r from-amber-400 to-transparent sm:w-12" />
+              <span className="h-[1.5px] w-12 rounded-full bg-gradient-to-r from-amber-300 via-amber-500/70 to-transparent sm:w-16" />
             </div>
           </>
         ) : (
           <div className="flex flex-col items-center">
-            <span className="mb-1 text-[11px] font-extrabold tracking-widest text-amber-300/95 hud-text-shadow sm:text-xs">
+            <span className="mb-1 text-[11px] font-extrabold tracking-[0.2em] text-amber-300/95 hud-text-shadow sm:text-xs">
               {stageMeta.regionLabel}
             </span>
             <h2
               className="font-display bg-gradient-to-b from-white via-amber-100 to-amber-400 bg-clip-text text-3xl font-black leading-tight text-transparent sm:text-5xl lg:text-6xl [@media(max-height:460px)]:text-2xl"
-              style={{ filter: 'drop-shadow(0 8px 22px rgba(0, 0, 0, 0.92))' }}
+              style={{
+                filter:
+                  'drop-shadow(0 8px 22px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 22px rgba(245, 158, 11, 0.3))',
+              }}
             >
               {biome.name}
             </h2>
@@ -138,10 +159,10 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         )}
       </div>
 
-      {/* Borderless Floating Progress Bar (zero enclosing rectangle or card) */}
-      <div className="relative z-10 mx-auto w-full max-w-xl px-6 pb-5 sm:px-10 sm:pb-8 lg:pb-10 [@media(max-height:460px)]:pb-4">
-        <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-extrabold hud-text-shadow sm:text-xs">
-          <span className="text-slate-100/95">{stepLabel}</span>
+      {/* Ultra-Clean Borderless Floating Progress Bar with Glowing Leading Energy Spark */}
+      <div className="relative z-10 mx-auto w-full max-w-lg px-7 pb-6 sm:px-10 sm:pb-9 lg:pb-11 [@media(max-height:460px)]:pb-4">
+        <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-extrabold hud-text-shadow sm:text-xs">
+          <span className="text-slate-100/90">{stepLabel}</span>
           <span
             className="font-mono-num text-amber-300 tabular-nums"
             dir="ltr"
@@ -151,16 +172,28 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           </span>
         </div>
 
-        <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/15 backdrop-blur-[2px] sm:h-2.5">
+        <div className="relative h-1.5 w-full rounded-full bg-white/15 sm:h-2">
           <div
-            className="relative h-full overflow-hidden rounded-full bg-gradient-to-l from-amber-300 via-amber-500 to-orange-500"
+            className="relative h-full overflow-hidden rounded-full bg-gradient-to-l from-[#FFFBEB] via-[#FACC15] to-[#EA580C]"
             style={{
               width: `${Math.max(progress > 0 ? 3 : 0, progress)}%`,
-              boxShadow: '0 0 16px rgba(245, 158, 11, 0.85)',
+              boxShadow: '0 0 18px rgba(245, 158, 11, 0.9), 0 0 6px rgba(254, 240, 138, 0.85)',
             }}
           >
-            <div className="loading-bar-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/60 to-transparent" />
+            <div className="loading-bar-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/75 to-transparent" />
           </div>
+          {/* Bright Leading Spark Orb gliding at the active bar tip (RTL fills right-to-left) */}
+          {progress > 1 && progress < 100 && (
+            <span
+              className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 translate-x-1/2 rounded-full bg-[#FFFBEB]"
+              style={{
+                right: `${Math.max(3, progress)}%`,
+                boxShadow:
+                  '0 0 12px 3px rgba(254, 240, 138, 0.95), 0 0 22px 6px rgba(245, 158, 11, 0.7)',
+              }}
+              aria-hidden="true"
+            />
+          )}
         </div>
       </div>
     </div>

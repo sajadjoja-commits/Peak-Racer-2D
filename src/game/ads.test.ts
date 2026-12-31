@@ -14,7 +14,8 @@ test('Unity Ads config uses exact Android Game ID, placements, and Test Mode', (
   assert.equal(UNITY_ADS_CONFIG.placements.rewarded, 'BP_Rewarded_Android');
   assert.equal(UNITY_ADS_CONFIG.placements.interstitial, 'BP_Interstitial_Android');
   assert.equal(UNITY_ADS_CONFIG.testMode, true);
-  assert.equal(UNITY_ADS_CONFIG.interstitialEveryRuns, 3);
+  assert.equal(UNITY_ADS_CONFIG.interstitialEveryRuns, 4);
+  assert.equal(UNITY_ADS_CONFIG.interstitialCooldownMs, 120_000);
   assert.equal(getLastAdError(), null);
   assert.ok(
     formatAdDiagnosticToast('INVALID_ARGUMENT (BP_Rewarded_Android)').includes('INVALID_ARGUMENT'),
@@ -22,18 +23,20 @@ test('Unity Ads config uses exact Android Game ID, placements, and Test Mode', (
   );
 });
 
-test('interstitial trigger fires strictly on every 3rd finished run or crash and skips when remove_ads is owned', () => {
-  assert.equal(shouldTriggerInterstitial(0), false);
-  assert.equal(shouldTriggerInterstitial(1), false);
-  assert.equal(shouldTriggerInterstitial(2), false);
-  assert.equal(shouldTriggerInterstitial(3), true);
-  assert.equal(shouldTriggerInterstitial(4), false);
-  assert.equal(shouldTriggerInterstitial(5), false);
-  assert.equal(shouldTriggerInterstitial(6), true);
-  assert.equal(shouldTriggerInterstitial(9), true);
+test('interstitial trigger fires strictly on every 4th finished run with 2-minute cooldown and skips when remove_ads is owned', () => {
+  const t0 = 1_000_000;
+  assert.equal(shouldTriggerInterstitial(0, 4, false, 0, t0), false);
+  assert.equal(shouldTriggerInterstitial(1, 4, false, 0, t0), false);
+  assert.equal(shouldTriggerInterstitial(2, 4, false, 0, t0), false);
+  assert.equal(shouldTriggerInterstitial(3, 4, false, 0, t0), false);
+  assert.equal(shouldTriggerInterstitial(4, 4, false, 0, t0), true);
+  assert.equal(shouldTriggerInterstitial(8, 4, false, 0, t0), true);
+  // Rapid deaths inside 120s cooldown are suppressed even on 4th run
+  assert.equal(shouldTriggerInterstitial(4, 4, false, t0, t0 + 45_000, 120_000), false);
+  assert.equal(shouldTriggerInterstitial(4, 4, false, t0, t0 + 125_000, 120_000), true);
   // Owned remove_ads suppresses interstitials on every run
-  assert.equal(shouldTriggerInterstitial(3, 3, true), false);
-  assert.equal(shouldTriggerInterstitial(6, 3, true), false);
+  assert.equal(shouldTriggerInterstitial(4, 4, true, 0, t0), false);
+  assert.equal(shouldTriggerInterstitial(8, 4, true, 0, t0), false);
 });
 
 test('free-gem rewarded ad cooldown tracks remaining time and clears after 60 seconds', () => {

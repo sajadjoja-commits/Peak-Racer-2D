@@ -420,9 +420,6 @@ export default function App() {
       setVictoryCoinsDoubled(false);
       phaseRef.current = 'gameover';
       setPhase('gameover');
-
-      // Trigger interstitial ad cleanly after every 3rd finished run or crash (never mid-race)
-      void recordRunEndAndMaybeShowInterstitial();
     },
     [clearInputs]
   );
@@ -1687,10 +1684,20 @@ export default function App() {
           onAdDoubleCoins={() => {
             void handleAdDoubleCoins();
           }}
-          onTryAgain={() => startRun()}
+          onTryAgain={() => {
+            void (async () => {
+              await recordRunEndAndMaybeShowInterstitial();
+              startRun();
+            })();
+          }}
           onNextStage={handleNextStage}
           onOpenGarage={() => setGarageOpen(true)}
-          onMainMenu={handleMainMenu}
+          onMainMenu={() => {
+            void (async () => {
+              await recordRunEndAndMaybeShowInterstitial();
+              handleMainMenu();
+            })();
+          }}
         />
       )}
 

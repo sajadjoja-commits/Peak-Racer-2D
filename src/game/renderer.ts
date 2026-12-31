@@ -137,6 +137,7 @@ export class GameRenderer {
   private prevFrontComp = 0;
   private cockpitRenderer = new CockpitRenderer();
   private cockpitBlend = 0;
+  private terrainPts: { x: number; y: number }[] = [];
 
   constructor() {
     for (let i = 0; i < 6; i++) {
@@ -463,6 +464,11 @@ export class GameRenderer {
     // 2. 4-Layer Atmospheric Parallax Mountains, Pine Forest Ridges & Drifting God-Rays
     this.drawParallaxBackdrop(ctx, biome, width, height, sim.cameraX, t);
 
+    // 2b. Soft Atmospheric Horizon Depth Haze & Cinematic Sun Bloom (medium/high quality)
+    if (quality !== 'low') {
+      this.drawAtmosphericHorizonHaze(ctx, biome, width, height, t, quality);
+    }
+
     // Decay subtle renderer-side landing camera shake
     if (dt > 0 && this.landingShake > 0.001) {
       this.landingShake *= Math.exp(-Math.min(dt, 0.05) * 11);
@@ -534,8 +540,11 @@ export class GameRenderer {
     // 7b. Translucent Holographic Ghost Racer (replay of player's best run on this stage)
     this.drawGhostRacer(ctx, sim, t);
 
-    // 8. Soft Dynamic Sloped Ground Shadow (reacts to jump altitude)
+    // 8. Soft Dynamic Sloped Ground Shadow & Real-Time Vehicle Road Lighting Spill
     this.drawVehicleGroundShadow(ctx, sim);
+    if (!sim.body.crashed && quality !== 'low') {
+      this.drawVehicleGroundGlow(ctx, sim, biome, t);
+    }
 
     // 9. Headlight Volumetric Beam (skipped on low quality for extra performance)
     if (!sim.body.crashed && quality !== 'low') {
@@ -662,6 +671,128 @@ export class GameRenderer {
       ctx.fillStyle = 'rgba(130, 18, 18, 0.22)';
       ctx.fillRect(0, 0, width, height);
     }
+  }
+
+  /**
+   * Soft biome-tinted horizon atmospheric depth mist + subtle anime sun bloom
+   * separating distant mountain/city parallax from the foreground racing track.
+   */
+  private drawAtmosphericHorizonHaze(
+    ctx: CanvasRenderingContext2D,
+    biome: BiomeConfig,
+    width: number,
+    height: number,
+    time: number,
+    quality: 'low' | 'medium' | 'high'
+  ): void {
+    const hazeTop = height * 0.44;
+    const hazeBot = height * 0.78;
+    const hazeColor =
+      biome.id === 'tokyo'
+        ? 'rgba(56, 189, 248, 0.14)'
+        : biome.id === 'volcano'
+          ? 'rgba(249, 115, 22, 0.20)'
+          : biome.id === 'baghdad' || biome.id === 'desert' || biome.id === 'cairo'
+            ? 'rgba(251, 191, 36, 0.16)'
+            : biome.id === 'dubai'
+              ? 'rgba(245, 158, 11, 0.14)'
+              : biome.id === 'snow'
+                ? 'rgba(224, 242, 254, 0.22)'
+                : 'rgba(219, 234, 254, 0.15)';
+
+    ctx.save();
+    const mistGrad = ctx.createLinearGradient(0, hazeTop, 0, hazeBot);
+    mistGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    mistGrad.addColorStop(0.52, hazeColor);
+    mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(0, hazeTop, width, hazeBot - hazeTop);
+
+    // Subtle cinema anamorphic sun flare & atmospheric warmth on high quality
+    if (quality === 'high' && biome.id !== 'tokyo') {
+      const sunX = width * biome.sunXRatio;
+      const sunY = height * biome.sunYRatio;
+      const pulse = 0.85 + Math.sin(time * 1.4) * 0.15;
+      const streakW = width * 0.42;
+      const flareGrad = ctx.createLinearGradient(sunX - streakW, sunY, sunX + streakW, sunY);
+      flareGrad.addColorStop(0, 'rgba(255, 244, 210, 0)');
+      flareGrad.addColorStop(
+        0.5,
+        biome.id === 'volcano'
+          ? `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(3)})`
+          : `rgba(255, 247, 214, ${(0.18 * pulse).toFixed(3)})`
+      );
+      flareGrad.addColorStop(1, 'rgba(255, 244, 210, 0)');
+      ctx.fillStyle = flareGrad;
+      ctx.fillRect(sunX - streakW, sunY - 4, streakW * 2, 8);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Real-time terrain-hugging ground light reflections beneath the vehicle:
+   * - Glowing cyan/gold nitro underglow when nitro fires
+   * - Crimson brake-light spill behind the rear tire when braking
+   * - Warm/cyan road headlight pool on dusk/night tracks
+   */
+  private drawVehicleGroundGlow(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    biome: BiomeConfig,
+    time: number
+  ): void {
+    const b = sim.body;
+    const groundY = sim.terrain.getSurfaceHeight(b.x);
+    const altitude = Math.max(0, groundY - b.y - 26);
+    if (altitude > 170) return;
+
+    const falloff = Math.max(0, 1 - altitude / 170);
+    const n = sim.terrain.getSurfaceNormal(b.x);
+    const slopeAngle = Math.atan2(n.nx, -n.ny);
+
+    ctx.save();
+    ctx.translate(b.x, groundY - 3);
+    ctx.rotate(slopeAngle);
+
+    // 1. Nitro ground underglow reflection
+    if (b.nitroActive) {
+      const flicker = 0.8 + Math.sin(time * 38) * 0.2;
+      const rx = 74 * falloff;
+      const grad = ctx.createRadialGradient(-18, 0, 4, -18, 0, rx);
+      grad.addColorStop(0, `rgba(56, 189, 248, ${(0.55 * falloff * flicker).toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(251, 191, 36, ${(0.22 * falloff * flicker).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(-18, 0, rx, 16 * falloff, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. Crimson brake-light road spill behind rear bumper
+    if (b.throttleSmooth < -0.15 && !b.airborne) {
+      const brakeGlow = ctx.createRadialGradient(-52, 0, 2, -52, 0, 42 * falloff);
+      brakeGlow.addColorStop(0, `rgba(239, 68, 68, ${(0.48 * falloff).toFixed(3)})`);
+      brakeGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = brakeGlow;
+      ctx.beginPath();
+      ctx.ellipse(-52, 0, 42 * falloff, 11 * falloff, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. Headlight road surface pool ahead of front wheels (strongest in Tokyo, Dubai, Volcano, Baghdad dusk)
+    const isLowLight =
+      biome.id === 'tokyo' || biome.id === 'dubai' || biome.id === 'volcano' || biome.id === 'baghdad';
+    const headAlpha = (isLowLight ? 0.34 : 0.14) * falloff;
+    const headColor = biome.id === 'tokyo' ? '56, 189, 248' : '254, 240, 138';
+    const headGrad = ctx.createRadialGradient(84, 0, 6, 84, 0, 96);
+    headGrad.addColorStop(0, `rgba(${headColor}, ${headAlpha.toFixed(3)})`);
+    headGrad.addColorStop(1, `rgba(${headColor}, 0)`);
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.ellipse(84, 0, 96, 15 * falloff, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   private drawBoostRamps(
@@ -1652,59 +1783,142 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // Baghdad iconic parallax: Golden Abbassid Domes, Minarets & shimmering Tigris River band
+    // Baghdad iconic parallax: Sculpted Abbasid Minarets with balconies, Golden Domes with crescents, Heritage Arches & shimmering Tigris River
     if (biome.id === 'baghdad') {
       const baseHorizonY = height * 0.61;
-      const tileW = 460;
-      const startTile = Math.floor((camX * 0.14 - 200) / tileW);
-      const tiles = Math.ceil((width + 400) / tileW);
+      const tileW = 480;
+      const startTile = Math.floor((camX * 0.14 - 220) / tileW);
+      const tiles = Math.ceil((width + 440) / tileW);
+      const drawMinaret = (mx: number, mh: number, baseW: number, isTall: boolean) => {
+        const topW = baseW * 0.68;
+        // Tapered brick minaret tower with warm sunlit right rim
+        const towerGrad = ctx.createLinearGradient(mx - baseW * 0.5, 0, mx + baseW * 0.5, 0);
+        towerGrad.addColorStop(0, '#3B1920');
+        towerGrad.addColorStop(0.68, '#5C2A2E');
+        towerGrad.addColorStop(1, '#B46936');
+        ctx.fillStyle = towerGrad;
+        ctx.beginPath();
+        ctx.moveTo(mx - baseW * 0.5, baseHorizonY + 6);
+        ctx.lineTo(mx - topW * 0.5, baseHorizonY - mh);
+        ctx.lineTo(mx + topW * 0.5, baseHorizonY - mh);
+        ctx.lineTo(mx + baseW * 0.5, baseHorizonY + 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Carved balcony (Shurfa) projecting cleanly near top
+        const balcY = baseHorizonY - mh * 0.78;
+        const balcW = topW * 1.65;
+        ctx.fillStyle = '#33141B';
+        ctx.beginPath();
+        ctx.roundRect(mx - balcW * 0.5, balcY, balcW, 6.5, 2);
+        ctx.fill();
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(mx - balcW * 0.44, balcY + 1, balcW * 0.88, 1.8);
+
+        // Warm glowing arched window slit
+        ctx.fillStyle = 'rgba(253, 224, 71, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(mx - 2.2, balcY + 14, 4.4, 11, [2.2, 2.2, 0, 0]);
+        ctx.fill();
+
+        // Pointed golden crown cupola + slender crescent spire
+        const capH = isTall ? 20 : 15;
+        const capGrad = ctx.createLinearGradient(mx - topW * 0.5, baseHorizonY - mh - capH, mx + topW * 0.5, baseHorizonY - mh);
+        capGrad.addColorStop(0, '#FEF08A');
+        capGrad.addColorStop(0.55, '#F59E0B');
+        capGrad.addColorStop(1, '#92400E');
+        ctx.fillStyle = capGrad;
+        ctx.beginPath();
+        ctx.moveTo(mx - topW * 0.58, baseHorizonY - mh + 1);
+        ctx.quadraticCurveTo(mx - topW * 0.62, baseHorizonY - mh - capH * 0.55, mx, baseHorizonY - mh - capH);
+        ctx.quadraticCurveTo(mx + topW * 0.62, baseHorizonY - mh - capH * 0.55, mx + topW * 0.58, baseHorizonY - mh + 1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crescent finial (Hilal)
+        ctx.strokeStyle = '#FEF08A';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(mx, baseHorizonY - mh - capH);
+        ctx.lineTo(mx, baseHorizonY - mh - capH - 8);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(mx, baseHorizonY - mh - capH - 10, 3.2, 0.35 * Math.PI, 1.85 * Math.PI);
+        ctx.stroke();
+      };
+
       for (let i = 0; i < tiles; i++) {
         const tx = (startTile + i) * tileW - camX * 0.14;
-        // Minaret 1
-        ctx.fillStyle = '#4A2229';
-        ctx.fillRect(tx + 68, baseHorizonY - 122, 16, 128);
-        ctx.fillStyle = '#D97706';
-        ctx.beginPath();
-        ctx.arc(tx + 76, baseHorizonY - 126, 10, 0, Math.PI * 2);
-        ctx.fill();
-        // Golden Mosque Dome
-        ctx.fillStyle = '#53252C';
-        ctx.beginPath();
-        ctx.moveTo(tx + 115, baseHorizonY + 6);
-        ctx.quadraticCurveTo(tx + 178, baseHorizonY - 118, tx + 242, baseHorizonY + 6);
-        ctx.closePath();
-        ctx.fill();
-        const domeGrad = ctx.createLinearGradient(tx + 135, baseHorizonY - 96, tx + 225, baseHorizonY - 14);
-        domeGrad.addColorStop(0, '#FDE68A');
-        domeGrad.addColorStop(0.45, '#D97706');
-        domeGrad.addColorStop(1, '#78350F');
+
+        // Low riverside heritage wall silhouette with pointed Abbasid arches
+        ctx.fillStyle = '#472128';
+        ctx.fillRect(tx + 18, baseHorizonY - 30, 336, 36);
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.24)';
+        for (let a = 0; a < 7; a++) {
+          const ax = tx + 34 + a * 44;
+          ctx.beginPath();
+          ctx.roundRect(ax, baseHorizonY - 20, 14, 18, [7, 7, 0, 0]);
+          ctx.fill();
+        }
+
+        // Tall Main Minaret & Secondary Minaret flanking the Golden Dome
+        drawMinaret(tx + 76, 128, 17, true);
+        drawMinaret(tx + 312, 108, 14, false);
+
+        // Iconic Sculpted Golden Dome with drum base & sunlit crest
+        ctx.fillStyle = '#4E222A';
+        ctx.fillRect(tx + 132, baseHorizonY - 38, 104, 44);
+        const domeGrad = ctx.createLinearGradient(tx + 136, baseHorizonY - 116, tx + 232, baseHorizonY - 34);
+        domeGrad.addColorStop(0, '#FEF9C3');
+        domeGrad.addColorStop(0.32, '#F59E0B');
+        domeGrad.addColorStop(0.75, '#B45309');
+        domeGrad.addColorStop(1, '#58241C');
         ctx.fillStyle = domeGrad;
         ctx.beginPath();
-        ctx.moveTo(tx + 132, baseHorizonY - 18);
-        ctx.quadraticCurveTo(tx + 178, baseHorizonY - 102, tx + 224, baseHorizonY - 18);
+        ctx.moveTo(tx + 134, baseHorizonY - 36);
+        ctx.bezierCurveTo(
+          tx + 132,
+          baseHorizonY - 82,
+          tx + 162,
+          baseHorizonY - 104,
+          tx + 184,
+          baseHorizonY - 118
+        );
+        ctx.bezierCurveTo(
+          tx + 206,
+          baseHorizonY - 104,
+          tx + 236,
+          baseHorizonY - 82,
+          tx + 234,
+          baseHorizonY - 36
+        );
         ctx.closePath();
         ctx.fill();
-        // Slender Secondary Minaret
-        ctx.fillStyle = '#3E1C22';
-        ctx.fillRect(tx + 302, baseHorizonY - 104, 13, 110);
-        ctx.fillStyle = '#F59E0B';
+
+        // Dome crescent spire
+        ctx.strokeStyle = '#FEF08A';
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(tx + 308.5, baseHorizonY - 108, 7.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(tx + 184, baseHorizonY - 118);
+        ctx.lineTo(tx + 184, baseHorizonY - 130);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(tx + 184, baseHorizonY - 133, 4.2, 0.35 * Math.PI, 1.85 * Math.PI);
+        ctx.stroke();
       }
       // Tigris River reflective dusk band
-      const riverGrad = ctx.createLinearGradient(0, baseHorizonY - 4, 0, baseHorizonY + 34);
-      riverGrad.addColorStop(0, 'rgba(72, 42, 66, 0.72)');
-      riverGrad.addColorStop(0.5, 'rgba(245, 158, 11, 0.34)');
+      const riverGrad = ctx.createLinearGradient(0, baseHorizonY - 4, 0, baseHorizonY + 36);
+      riverGrad.addColorStop(0, 'rgba(72, 42, 66, 0.78)');
+      riverGrad.addColorStop(0.45, 'rgba(245, 158, 11, 0.38)');
       riverGrad.addColorStop(1, 'rgba(54, 30, 44, 0.0)');
       ctx.fillStyle = riverGrad;
-      ctx.fillRect(0, baseHorizonY - 4, width, 38);
+      ctx.fillRect(0, baseHorizonY - 4, width, 40);
       // Shimmering sun reflection ripples on Tigris
       const sunX = width * biome.sunXRatio;
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.42)';
-      for (let r = 0; r < 5; r++) {
-        const rw = 95 - r * 14 + Math.sin(time * 2.4 + r) * 8;
-        ctx.fillRect(sunX - rw * 0.5, baseHorizonY + 3 + r * 5.2, rw, 2.2);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.48)';
+      for (let r = 0; r < 6; r++) {
+        const rw = 104 - r * 13 + Math.sin(time * 2.4 + r * 1.1) * 9;
+        ctx.fillRect(sunX - rw * 0.5, baseHorizonY + 2.5 + r * 4.8, rw, 2.2);
       }
     }
 
@@ -2965,10 +3179,19 @@ export class GameRenderer {
     const startX = Math.floor(minX / step) * step - step;
     const endX = Math.ceil(maxX / step) * step + step;
 
-    const pts: { x: number; y: number }[] = [];
+    const pts = this.terrainPts;
+    let ptCount = 0;
     for (let x = startX; x <= endX; x += step) {
-      pts.push({ x, y: sim.terrain.getGroundHeight(x) });
+      const y = sim.terrain.getGroundHeight(x);
+      if (ptCount < pts.length) {
+        pts[ptCount].x = x;
+        pts[ptCount].y = y;
+      } else {
+        pts.push({ x, y });
+      }
+      ptCount++;
     }
+    pts.length = ptCount;
     if (pts.length < 2) return;
 
     // BAND A/B BASE: Upper soil layer filled with procedural hand-painted grain pattern

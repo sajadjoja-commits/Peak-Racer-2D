@@ -1047,13 +1047,20 @@ export class GameSimulation {
     this.emitDrivingParticles(simDt, effectiveInput);
     this.updateParticlesAndPopups(dt);
 
-    // Smooth predictive camera framing
-    const speedLookAhead = Math.max(85, Math.min(240, 115 + this.body.vx * 0.24));
+    // Smooth predictive camera framing (with smart airborne landing sightline)
+    const groundUnderCar = this.terrain.getSurfaceHeight(this.body.x);
+    const airAltitude = this.body.airborne ? Math.max(0, groundUnderCar - this.body.y - 68) : 0;
+    const airFactor = Math.min(1, airAltitude / 260);
+    const speedLookAhead = Math.max(85, Math.min(250, 115 + this.body.vx * 0.25));
     const targetCamX = this.body.x + speedLookAhead;
-    const targetCamY = this.body.y - 42 + Math.max(-50, Math.min(55, this.body.vy * 0.08));
+    const targetCamY =
+      this.body.y - 42 + airFactor * 54 + Math.max(-50, Math.min(62, this.body.vy * 0.085));
     const speedRatio = Math.min(1, Math.hypot(this.body.vx, this.body.vy) / 760);
-    const baseZoom = this.body.crashed || this.victoryReached ? 1.12 : 1.0 - speedRatio * 0.13;
-    const targetZoom = baseZoom + this.flipSlowMoIntensity * 0.14;
+    const baseZoom =
+      this.body.crashed || this.victoryReached
+        ? 1.12
+        : 1.0 - speedRatio * 0.13 - airFactor * 0.11;
+    const targetZoom = Math.max(0.76, baseZoom + this.flipSlowMoIntensity * 0.14);
 
     const camRate = 1 - Math.exp(-6.5 * dt);
     this.cameraX += (targetCamX - this.cameraX) * camRate;
@@ -1069,10 +1076,10 @@ export class GameSimulation {
   }
 
   private stepPhysicsSubsteps(dt: number, input: InputState, isIdle: boolean): boolean {
-    const SUBSTEPS = 6;
+    const b = this.body;
+    const SUBSTEPS = Math.hypot(b.vx, b.vy) > 450 ? 8 : 6;
     const h = dt / SUBSTEPS;
     const cfg = this.vehicleConfig;
-    const b = this.body;
     let crashedThisStep = false;
 
     // Smooth throttle response

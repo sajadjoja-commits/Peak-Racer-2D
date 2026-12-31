@@ -277,55 +277,25 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
           </div>
         </div>
 
-        {/* Middle Section: Refined Compact Action Stack (Right in RTL) + Official Cover Card (Left in RTL) */}
-        <div className="my-auto flex w-full items-center justify-between gap-4 py-1">
+        {/* Middle Section: Clean Compact Action Stack (Right in RTL), leaving the live 2.5D world unobstructed */}
+        <div className="my-auto flex w-full items-center justify-start py-1">
           <div className="flex w-full max-w-[300px] flex-col items-start gap-2 sm:max-w-[325px] lg:max-w-[385px] lg:gap-3">
             {/* Title Lockup */}
             <div className="flex flex-col items-start">
-              <div className="relative flex items-center gap-2.5 lg:gap-3.5">
-                <div className="cover-card-frame relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border-2 border-amber-300/85 bg-[#0A111B] sm:h-12 sm:w-12 lg:h-16 lg:w-16 lg:rounded-2xl">
-                  <img
-                    src="./assets/cover-art.jpg"
-                    alt="غلاف لعبة قمة السرعة"
-                    className="h-full w-full scale-115 object-cover object-center"
-                  />
-                  <div
-                    className="logo-sheen-sweep pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-transparent via-white/70 to-transparent"
-                    aria-hidden="true"
-                  />
-                </div>
-
-                <div className="flex flex-col">
-                  <h1
-                    className="font-display bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#EA580C] bg-clip-text text-3xl font-black leading-[1.05] text-transparent sm:text-4xl lg:text-5xl"
-                    style={{ filter: 'drop-shadow(0 4px 12px rgba(0, 0, 0, 0.85))' }}
-                  >
-                    قمة السرعة
-                  </h1>
-                  <div className="mt-0.5 flex items-center gap-1.5">
-                    <span className="h-[2.5px] w-6 rounded-full bg-gradient-to-l from-amber-400 to-sky-400 sm:w-8" aria-hidden="true" />
-                    <span className="anime-skew inline-flex rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-black text-sky-200 ring-1 ring-sky-300/40 sm:text-[10px]">
-                      <span className="anime-unskew">تحدّي القمم الجبلية</span>
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Compact Stage & Vehicle Chip */}
-              <div className="hud-glass mt-1.5 flex items-center gap-1.5 rounded-full border border-white/18 px-2.5 py-0.5 text-[10px] font-bold text-slate-100 sm:mt-2 sm:text-[11px] lg:text-xs">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: activeBiome.accentHex }}
-                  aria-hidden="true"
-                />
-                <span>{activeBiome.name}</span>
-                {save.selectedMode === 'stages' && (
-                  <span className="font-mono-num text-amber-300" dir="ltr">
-                    ({activeBiome.stageLengthMeters}m)
-                  </span>
-                )}
-                <span className="text-slate-400">•</span>
-                <span className="text-sky-200">{activeVehicle.name}</span>
+              <h1
+                className="font-display bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#EA580C] bg-clip-text text-3xl font-black leading-[1.05] text-transparent sm:text-4xl lg:text-5xl"
+                style={{ filter: 'drop-shadow(0 4px 12px rgba(0, 0, 0, 0.85))' }}
+              >
+                قمة السرعة
+              </h1>
+              <div className="mt-1 flex items-center gap-2">
+                <span className="h-[2.5px] w-7 rounded-full bg-gradient-to-l from-amber-400 to-sky-400 sm:w-9" aria-hidden="true" />
+                <span className="text-[10px] font-extrabold text-amber-100/95 hud-text-shadow sm:text-[11px]">
+                  {activeBiome.name}
+                  {save.selectedMode === 'stages' ? ` · ${activeBiome.stageLengthMeters}m` : ''}
+                  {' · '}
+                  <span className="text-sky-200">{activeVehicle.name}</span>
+                </span>
               </div>
             </div>
 
@@ -447,46 +417,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                     </div>
                   </div>
                 </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Official Game Cover Art Showcase Card (Sleek & proportionate, visible on landscape mobile & desktop) */}
-          <div
-            data-testid="game-cover-showcase"
-            className="cover-float pointer-events-none hidden shrink-0 self-start sm:block"
-          >
-            <div className="cover-card-frame relative w-[138px] overflow-hidden rounded-2xl bg-[#09101B]/90 p-1 md:w-[168px] lg:w-[216px] lg:p-1.5">
-              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-amber-300/35">
-                <img
-                  src="./assets/cover-art.jpg"
-                  alt="الغلاف الرسمي للعبة قمة السرعة"
-                  className="h-full w-full scale-115 object-cover object-center"
-                />
-                <div
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/15 to-amber-300/10"
-                  aria-hidden="true"
-                />
-                <div
-                  className="logo-sheen-sweep pointer-events-none absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-transparent via-amber-100/35 to-transparent"
-                  aria-hidden="true"
-                />
-                <div className="anime-skew absolute right-1.5 top-1.5 rounded-md border border-amber-300/60 bg-slate-950/85 px-1.5 py-0.5 text-[8px] font-black text-amber-300 shadow md:text-[10px]">
-                  <span className="anime-unskew block">الغلاف الرسمي</span>
-                </div>
-                <div className="absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1">
-                  <div className="text-right">
-                    <div className="font-display text-[11px] font-black leading-none text-white drop-shadow md:text-sm lg:text-base">
-                      قمة السرعة
-                    </div>
-                    <div className="mt-0.5 text-[8px] font-bold text-amber-200/90 md:text-[9px]">
-                      {BIOME_ORDER.length} عوالم · سباق
-                    </div>
-                  </div>
-                  <span className="rounded bg-amber-400/25 px-1.5 py-0.5 text-[8px] font-black text-amber-300 md:text-[9px]">
-                    احترافي
-                  </span>
-                </div>
               </div>
             </div>
           </div>

@@ -1566,6 +1566,104 @@ export class CockpitRenderer {
       });
     }
 
+    // 4b. Glowing Neon Boost Ramps across the 3D cockpit highway
+    for (let i = 0; i < sim.terrain.boostRamps.length; i++) {
+      const ramp = sim.terrain.boostRamps[i];
+      const dz = ramp.x - carX;
+      if (dz < minDist || dz > maxDist) continue;
+      const proj = projectForwardSample(dz, ramp.y - eyeWorldY, 0, focalLength, width, horizonY);
+      if (!proj.visible) continue;
+
+      items.push({
+        dz,
+        draw: () => {
+          const halfW = proj.roadHalfWidth * 0.34;
+          const padH = Math.max(4, 16 * proj.scale);
+          const pulse = 0.65 + 0.35 * Math.sin(time * 9 + ramp.id);
+          ctx.save();
+          // Metallic launch pad trapezoid hugging road plane
+          ctx.fillStyle = '#0F172A';
+          ctx.strokeStyle = '#22D3EE';
+          ctx.lineWidth = Math.max(1.5, 2.8 * proj.scale);
+          ctx.beginPath();
+          ctx.moveTo(centerX - halfW, proj.screenY);
+          ctx.lineTo(centerX + halfW, proj.screenY);
+          ctx.lineTo(centerX + halfW * 0.84, proj.screenY - padH);
+          ctx.lineTo(centerX - halfW * 0.84, proj.screenY - padH);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Glowing center cyan chevron arrows
+          ctx.strokeStyle = `rgba(103, 232, 249, ${pulse.toFixed(2)})`;
+          ctx.lineWidth = Math.max(1.5, 3 * proj.scale);
+          ctx.beginPath();
+          ctx.moveTo(centerX - halfW * 0.34, proj.screenY - padH * 0.25);
+          ctx.lineTo(centerX, proj.screenY - padH * 0.8);
+          ctx.lineTo(centerX + halfW * 0.34, proj.screenY - padH * 0.25);
+          ctx.stroke();
+          ctx.restore();
+        },
+      });
+    }
+
+    // 4c. Breakable Crates & Nitro Barrels on the 3D cockpit road
+    for (let i = 0; i < sim.terrain.crates.length; i++) {
+      const crate = sim.terrain.crates[i];
+      if (crate.broken) continue;
+      const dz = crate.x - carX;
+      if (dz < minDist || dz > maxDist) continue;
+      const laneOff = ((crate.id % 3) - 1) * 0.22;
+      const proj = projectForwardSample(dz, crate.y - eyeWorldY, laneOff, focalLength, width, horizonY);
+      if (!proj.visible) continue;
+
+      items.push({
+        dz,
+        draw: () => {
+          const sz = Math.max(6, 26 * proj.scale);
+          const x = centerX + proj.roadHalfWidth * laneOff;
+          const y = proj.screenY - sz * 0.5;
+          ctx.save();
+          ctx.translate(x, y);
+          // Ground shadow
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+          ctx.beginPath();
+          ctx.ellipse(0, sz * 0.52, sz * 0.65, sz * 0.16, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (crate.kind === 'barrel') {
+            ctx.fillStyle = '#DC2626';
+            ctx.strokeStyle = '#090D14';
+            ctx.lineWidth = Math.max(1.2, sz * 0.08);
+            ctx.beginPath();
+            ctx.roundRect(-sz * 0.42, -sz * 0.52, sz * 0.84, sz * 1.04, sz * 0.16);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#FACC15';
+            ctx.fillRect(-sz * 0.38, -sz * 0.14, sz * 0.76, sz * 0.28);
+          } else {
+            const isSupply = crate.kind === 'supply';
+            ctx.fillStyle = isSupply ? '#D97706' : '#92400E';
+            ctx.strokeStyle = '#090D14';
+            ctx.lineWidth = Math.max(1.2, sz * 0.08);
+            ctx.beginPath();
+            ctx.roundRect(-sz * 0.48, -sz * 0.48, sz * 0.96, sz * 0.96, sz * 0.1);
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = isSupply ? '#FEF08A' : '#78350F';
+            ctx.lineWidth = Math.max(1.2, sz * 0.09);
+            ctx.beginPath();
+            ctx.moveTo(-sz * 0.34, -sz * 0.34);
+            ctx.lineTo(sz * 0.34, sz * 0.34);
+            ctx.moveTo(sz * 0.34, -sz * 0.34);
+            ctx.lineTo(-sz * 0.34, sz * 0.34);
+            ctx.stroke();
+          }
+          ctx.restore();
+        },
+      });
+    }
+
     // 5. Glowing Emissive Time-Attack Checkpoint Gates
     for (let i = 0; i < sim.terrain.checkpoints.length; i++) {
       const cp = sim.terrain.checkpoints[i];

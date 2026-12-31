@@ -119,6 +119,7 @@ function createInitialHud(save: SaveData): HudSnapshot {
     comboTimerRatio: 0,
     hasGhost: Boolean(save.ghostsByBiome?.[save.selectedBiome]),
     rivalDeltaMeters: null,
+    rivalProgressRatio: null,
     hazardAlert: null,
     stuntBanner: null,
   };
@@ -1605,6 +1606,13 @@ export default function App() {
               rivalDeltaMeters: sim.rival.active
                 ? Math.round((sim.body.x - sim.rival.x) / PIXELS_PER_METER)
                 : null,
+              rivalProgressRatio:
+                sim.rival.active && biome.stageLengthMeters > 0
+                  ? Math.max(
+                      0,
+                      Math.min(1, (sim.rival.x - 180) / (biome.stageLengthMeters * PIXELS_PER_METER))
+                    )
+                  : null,
               hazardAlert: sim.hazardAlert,
               stuntBanner: stuntBannerRef.current
                 ? {
@@ -1745,13 +1753,13 @@ export default function App() {
           dir="rtl"
           data-testid="quick-tutorial-pill"
           onClick={dismissQuickTutorial}
-          className="racing-modal-enter fixed left-1/2 top-[70px] z-30 flex max-w-[92vw] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full border border-sky-400/55 bg-[#07101E]/92 px-3.5 py-1.5 text-[11px] font-black text-sky-100 shadow-[0_10px_28px_rgba(2,132,199,0.35)] backdrop-blur-md sm:text-xs"
+          className="racing-modal-enter fixed left-1/2 top-[76px] z-30 flex max-w-[92vw] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full border border-sky-400/55 bg-[#07101E]/92 px-3 py-1 text-[10px] font-black text-sky-100 shadow-[0_10px_28px_rgba(2,132,199,0.35)] backdrop-blur-md sm:text-xs"
         >
-          <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-400 px-2 py-0.5 text-[9px] font-black text-slate-950">
             تحكم سريع
           </span>
-          <span className="truncate">
-            يمين: بنزين / رفع الأنف · يسار: فرامل / توازن بالهواء · نيترو: اندفاع فوري
+          <span className="whitespace-nowrap">
+            يمين: بنزين · يسار: فرامل وتوازن · نيترو: اندفاع
           </span>
         </div>
       )}

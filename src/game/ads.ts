@@ -7,7 +7,7 @@ export const UNITY_ADS_CONFIG = {
     rewarded: 'BP_Rewarded_Android',
     interstitial: 'BP_Interstitial_Android',
   },
-  testMode: true,
+  testMode: false,
   interstitialEveryRuns: 4,
   interstitialCooldownMs: 120_000,
   freeGemCooldownMs: 60_000,

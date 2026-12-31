@@ -9,17 +9,17 @@ import {
   UNITY_ADS_CONFIG,
 } from './ads';
 
-test('Unity Ads config uses exact Android Game ID, placements, and Test Mode', () => {
+test('Unity Ads config uses exact Android Game ID, placements, and Production Mode', () => {
   assert.equal(UNITY_ADS_CONFIG.androidGameId, '800565711');
   assert.equal(UNITY_ADS_CONFIG.placements.rewarded, 'BP_Rewarded_Android');
   assert.equal(UNITY_ADS_CONFIG.placements.interstitial, 'BP_Interstitial_Android');
-  assert.equal(UNITY_ADS_CONFIG.testMode, true);
+  assert.equal(UNITY_ADS_CONFIG.testMode, false);
   assert.equal(UNITY_ADS_CONFIG.interstitialEveryRuns, 4);
   assert.equal(UNITY_ADS_CONFIG.interstitialCooldownMs, 120_000);
   assert.equal(getLastAdError(), null);
   assert.ok(
-    formatAdDiagnosticToast('INVALID_ARGUMENT (BP_Rewarded_Android)').includes('INVALID_ARGUMENT'),
-    'diagnostic toast should surface exact Unity Ads error in Test Mode'
+    !formatAdDiagnosticToast('INVALID_ARGUMENT (BP_Rewarded_Android)').includes('INVALID_ARGUMENT'),
+    'production diagnostic toast should stay clean and hide raw internal error codes'
   );
 });
 

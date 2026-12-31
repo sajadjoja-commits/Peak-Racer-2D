@@ -622,6 +622,45 @@ export class GameRenderer {
       sim.impactFlashColor
     );
 
+    // 10b. Supersonic Anime Mach Bow-Wave & Nitro Shockwave Rings when blasting at top speed
+    if (!sim.body.crashed && quality !== 'low' && (sim.body.nitroActive || sim.body.speedKmh > 142)) {
+      const machIntensity = sim.body.nitroActive
+        ? 0.92
+        : Math.min(0.75, (sim.body.speedKmh - 142) / 55);
+      const hw = sim.vehicleConfig.chassisWidth * 0.54;
+      ctx.save();
+      ctx.translate(sim.body.x, sim.body.y);
+      ctx.rotate(sim.body.angle);
+
+      // Sleek forward aerodynamic Mach shock-arc hugging the car nose
+      const coneGrad = ctx.createLinearGradient(hw + 14, 0, hw - 36, 0);
+      coneGrad.addColorStop(0, `rgba(224, 242, 254, ${(0.72 * machIntensity).toFixed(3)})`);
+      coneGrad.addColorStop(0.5, `rgba(56, 189, 248, ${(0.42 * machIntensity).toFixed(3)})`);
+      coneGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.strokeStyle = coneGrad;
+      ctx.lineWidth = sim.body.nitroActive ? 3.2 : 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hw - 26, -34);
+      ctx.quadraticCurveTo(hw + 20, -2, hw - 26, 26);
+      ctx.stroke();
+
+      // Expanding animated sonic rings trailing behind the exhaust during Nitro
+      if (sim.body.nitroActive) {
+        for (let ring = 0; ring < 2; ring++) {
+          const phase = (t * 4.8 + ring * 0.5) % 1;
+          const rx = -hw - 12 - phase * 48;
+          const ry = 8 + phase * 18;
+          ctx.strokeStyle = `rgba(125, 211, 252, ${((1 - phase) * 0.58).toFixed(3)})`;
+          ctx.lineWidth = 2.4 * (1 - phase * 0.6);
+          ctx.beginPath();
+          ctx.ellipse(rx, 4, ry * 0.36, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     // Protective golden Rollcage or cyan Revive Shield aura when active
     if (sim.shieldTimer > 0 && !sim.body.crashed) {
       const pulse = 0.55 + Math.sin(t * 14) * 0.2;
@@ -695,6 +734,29 @@ export class GameRenderer {
       this.drawSlowMoActionOverlay(ctx, sim, width, height, t, quality);
     }
 
+    // 16b. Subtle Anime Cinema Edge Vignette (frames foreground focus cleanly on high quality)
+    if (quality === 'high' && !sim.body.crashed) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        Math.min(width, height) * 0.36,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72
+      );
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(
+        1,
+        biome.id === 'tokyo'
+          ? 'rgba(6, 12, 34, 0.24)'
+          : biome.id === 'volcano'
+            ? 'rgba(28, 8, 4, 0.26)'
+            : 'rgba(8, 13, 22, 0.16)'
+      );
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+
     // 17. Crash slow-mo vignette
     if (sim.body.crashed) {
       ctx.fillStyle = 'rgba(130, 18, 18, 0.22)';
@@ -737,23 +799,89 @@ export class GameRenderer {
     ctx.fillStyle = mistGrad;
     ctx.fillRect(0, hazeTop, width, hazeBot - hazeTop);
 
-    // Subtle cinema anamorphic sun flare & atmospheric warmth on high quality
-    if (quality === 'high' && biome.id !== 'tokyo') {
+    // Volumetric crepuscular anime sunbeams & cinema lens flare on medium/high quality
+    if (quality !== 'low') {
       const sunX = width * biome.sunXRatio;
       const sunY = height * biome.sunYRatio;
       const pulse = 0.85 + Math.sin(time * 1.4) * 0.15;
-      const streakW = width * 0.42;
-      const flareGrad = ctx.createLinearGradient(sunX - streakW, sunY, sunX + streakW, sunY);
-      flareGrad.addColorStop(0, 'rgba(255, 244, 210, 0)');
-      flareGrad.addColorStop(
-        0.5,
-        biome.id === 'volcano'
-          ? `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(3)})`
-          : `rgba(255, 247, 214, ${(0.18 * pulse).toFixed(3)})`
-      );
-      flareGrad.addColorStop(1, 'rgba(255, 244, 210, 0)');
-      ctx.fillStyle = flareGrad;
-      ctx.fillRect(sunX - streakW, sunY - 4, streakW * 2, 8);
+
+      if (biome.id === 'tokyo') {
+        // Vertical cyberpunk neon sky-pillars rising softly behind skyline
+        const pillarColors = [
+          'rgba(56, 189, 248, 0.10)',
+          'rgba(236, 72, 153, 0.09)',
+          'rgba(168, 85, 247, 0.09)',
+        ];
+        for (let p = 0; p < 3; p++) {
+          const px = width * (0.2 + p * 0.3) + Math.sin(time * 0.4 + p * 2) * 18;
+          const pw = 54 + p * 14;
+          const pGrad = ctx.createLinearGradient(px, height * 0.12, px, height * 0.72);
+          pGrad.addColorStop(0, 'rgba(0,0,0,0)');
+          pGrad.addColorStop(0.55, pillarColors[p]);
+          pGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = pGrad;
+          ctx.fillRect(px - pw * 0.5, height * 0.12, pw, height * 0.6);
+        }
+      } else {
+        // Diagonal volumetric sun god-rays sweeping cleanly across the sky
+        const rayCount = quality === 'high' ? 4 : 2;
+        const rayTint =
+          biome.id === 'volcano'
+            ? '251, 146, 60'
+            : biome.id === 'snow'
+              ? '224, 242, 254'
+              : '255, 244, 204';
+        for (let r = 0; r < rayCount; r++) {
+          const angle = 0.42 + r * 0.24 + Math.sin(time * 0.35 + r * 1.7) * 0.04;
+          const len = Math.max(width, height) * 0.95;
+          const spread = 0.065 + (r % 2) * 0.03;
+          const alpha = (quality === 'high' ? 0.075 : 0.055) * pulse;
+          const ex = sunX + Math.cos(angle) * len;
+          const ey = sunY + Math.sin(angle) * len;
+          const rayGrad = ctx.createLinearGradient(sunX, sunY, ex, ey);
+          rayGrad.addColorStop(0, `rgba(${rayTint}, ${alpha.toFixed(3)})`);
+          rayGrad.addColorStop(0.65, `rgba(${rayTint}, ${(alpha * 0.35).toFixed(3)})`);
+          rayGrad.addColorStop(1, `rgba(${rayTint}, 0)`);
+          ctx.fillStyle = rayGrad;
+          ctx.beginPath();
+          ctx.moveTo(sunX, sunY);
+          ctx.lineTo(sunX + Math.cos(angle - spread) * len, sunY + Math.sin(angle - spread) * len);
+          ctx.lineTo(sunX + Math.cos(angle + spread) * len, sunY + Math.sin(angle + spread) * len);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Anamorphic horizontal sun streak + 2 subtle floating bokeh rings on high quality
+        if (quality === 'high') {
+          const streakW = width * 0.44;
+          const flareGrad = ctx.createLinearGradient(sunX - streakW, sunY, sunX + streakW, sunY);
+          flareGrad.addColorStop(0, 'rgba(255, 244, 210, 0)');
+          flareGrad.addColorStop(
+            0.5,
+            `rgba(${rayTint}, ${(biome.id === 'volcano' ? 0.24 : 0.19) * pulse})`
+          );
+          flareGrad.addColorStop(1, 'rgba(255, 244, 210, 0)');
+          ctx.fillStyle = flareGrad;
+          ctx.fillRect(sunX - streakW, sunY - 4, streakW * 2, 8);
+
+          // 2 delicate cinema lens bokeh circles along sun -> viewport center axis
+          const dx = width * 0.5 - sunX;
+          const dy = height * 0.5 - sunY;
+          for (let b = 0; b < 2; b++) {
+            const frac = b === 0 ? 0.42 : 0.85;
+            const bx = sunX + dx * frac;
+            const by = sunY + dy * frac;
+            const br = b === 0 ? 18 : 11;
+            ctx.fillStyle = `rgba(${rayTint}, ${(0.07 * pulse).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(bx, by, br, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = `rgba(${rayTint}, ${(0.12 * pulse).toFixed(3)})`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+      }
     }
     ctx.restore();
   }
@@ -5661,9 +5789,10 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // 4. Near-Side Rugged Deep-Tread Tires with Slotted Disc Brakes, Metallic Rims & Landing Squish
-    this.drawWheel(ctx, b.rearWheel, cfg.id, squashX, squashY);
-    this.drawWheel(ctx, b.frontWheel, cfg.id, squashX, squashY);
+    // 4. Near-Side Rugged Deep-Tread Tires with Slotted Disc Brakes, Motion-Blur Arcs & Landing Squish
+    const isHardBraking = b.throttleSmooth < -0.25 && b.speedKmh > 22 && !b.airborne;
+    this.drawWheel(ctx, b.rearWheel, cfg.id, squashX, squashY, b.speedKmh, isHardBraking);
+    this.drawWheel(ctx, b.frontWheel, cfg.id, squashX, squashY, b.speedKmh, isHardBraking);
   }
 
   /**
@@ -7272,7 +7401,9 @@ export class GameRenderer {
     w: WheelState,
     vehicleId: VehicleId,
     squashX = 1,
-    squashY = 1
+    squashY = 1,
+    speedKmh = 0,
+    isHardBraking = false
   ): void {
     ctx.save();
     ctx.translate(w.worldX, w.worldY);
@@ -7338,13 +7469,13 @@ export class GameRenderer {
     ctx.arc(0, 0, rimR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Slotted ventilated steel disc brake rotor visible behind rim cutouts
-    ctx.fillStyle = '#94A3B8';
+    // Slotted ventilated steel disc brake rotor (glows molten orange under hard braking!)
+    ctx.fillStyle = isHardBraking ? '#F97316' : '#94A3B8';
     ctx.beginPath();
     ctx.arc(0, 0, rimR * 0.74, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = isHardBraking ? '#FEF08A' : '#475569';
+    ctx.lineWidth = isHardBraking ? 1.8 : 1.2;
     ctx.beginPath();
     ctx.arc(0, 0, rimR * 0.56, 0, Math.PI * 2);
     ctx.stroke();
@@ -7419,10 +7550,24 @@ export class GameRenderer {
       ctx.fill();
     }
 
+    // High-speed anime rotational motion-blur speed arcs inside the spinning rim
+    if (speedKmh > 68) {
+      const blurAlpha = Math.min(0.46, ((speedKmh - 68) / 110) * 0.46);
+      ctx.strokeStyle = `rgba(224, 242, 254, ${blurAlpha.toFixed(3)})`;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      for (let a = 0; a < 3; a++) {
+        const start = (a * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, rimR * 0.72, start, start + 0.85);
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
 
     // Non-rotating red racing brake caliper inside the rim
-    ctx.fillStyle = '#DC2626';
+    ctx.fillStyle = isHardBraking ? '#FEF08A' : '#DC2626';
     ctx.strokeStyle = '#450A0A';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -7632,7 +7777,8 @@ export class GameRenderer {
     ctx.save();
 
     if (activeWeather === 'rain') {
-      ctx.strokeStyle = 'rgba(205, 232, 240, 0.38)';
+      ctx.strokeStyle =
+        biome.id === 'tokyo' ? 'rgba(125, 211, 252, 0.48)' : 'rgba(205, 232, 240, 0.38)';
       ctx.lineWidth = 1.35;
       ctx.beginPath();
       for (let i = 0; i < this.weather.length; i += step) {
@@ -7649,6 +7795,68 @@ export class GameRenderer {
         ctx.lineTo(px - 7, py + 22);
       }
       ctx.stroke();
+    } else if (activeWeather === 'clear') {
+      // Living anime clear-sky biome atmosphere (Tokyo sakura petals, Dubai bokeh, green leaves, Mars dust)
+      const clearStep = quality === 'medium' ? 3 : 2;
+      for (let i = 0; i < this.weather.length; i += clearStep) {
+        const w = this.weather[i];
+        w.x += (w.vx * 0.55 - carVx * 0.00022 - 0.015) * clampedDt;
+        w.y += (0.028 + Math.sin(time * 1.8 + w.phase) * 0.016) * clampedDt;
+        if (w.x < -0.06) w.x += 1.12;
+        if (w.x > 1.06) w.x -= 1.12;
+        if (w.y > 1.05) w.y -= 1.1;
+        if (w.y < -0.05) w.y += 1.1;
+
+        const px = w.x * width;
+        const py = w.y * height;
+
+        if (biome.id === 'tokyo') {
+          // Drifting glowing pink cherry blossom sakura petals
+          ctx.save();
+          ctx.globalAlpha = Math.min(0.85, w.alpha + 0.25);
+          ctx.translate(px, py);
+          ctx.rotate(time * 2.6 + w.phase);
+          ctx.fillStyle = i % 2 === 0 ? '#F9A8D4' : '#FBCFE8';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, w.size * 1.35, w.size * 0.7, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else if (biome.id === 'dubai') {
+          // Shimmering warm gold evening city bokeh sparkles
+          const twinkle = 0.5 + 0.5 * Math.sin(time * 3.8 + w.phase);
+          ctx.globalAlpha = w.alpha * 0.72 * twinkle;
+          ctx.fillStyle = i % 3 === 0 ? '#38BDF8' : '#FDE68A';
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(1.4, w.size * 0.85), 0, Math.PI * 2);
+          ctx.fill();
+        } else if (biome.id === 'volcano') {
+          // Floating fiery volcanic ash & glowing embers
+          ctx.globalAlpha = w.alpha * 0.65;
+          ctx.fillStyle = i % 2 === 0 ? '#FDBA74' : '#FB923C';
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(1.2, w.size * 0.72), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Sunlit floating mountain leaves & golden pollen sparkles (Highlands / Kurdistan)
+          if (i % 3 === 0) {
+            ctx.save();
+            ctx.globalAlpha = w.alpha * 0.7;
+            ctx.translate(px, py);
+            ctx.rotate(time * 2.1 + w.phase);
+            ctx.fillStyle = '#86EFAC';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, w.size * 1.25, w.size * 0.55, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          } else {
+            ctx.globalAlpha = w.alpha * 0.52;
+            ctx.fillStyle = '#FEF9C3';
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(1.1, w.size * 0.65), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
     } else if (activeWeather === 'snow') {
       ctx.fillStyle = '#F8FCFF';
       for (let i = 0; i < this.weather.length; i += step) {

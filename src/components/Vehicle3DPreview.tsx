@@ -1024,6 +1024,33 @@ export const Vehicle3DPreview: React.FC<Vehicle3DPreviewProps> = ({
         ctx.ellipse(cx, floorY + 1, shadowRx, shadowRy, 0, 0, Math.PI * 2);
         ctx.fill();
 
+        // Dynamic 3D Headlight Beam Pool projecting across the turntable floor along vehicle nose direction
+        const noseStart = transformPoint({ x: 46, y: 12, z: 0 });
+        const beamTip = transformPoint({ x: 112, y: 2, z: 0 });
+        const beamGrad = ctx.createRadialGradient(
+          noseStart.sx,
+          noseStart.sy + 6,
+          2,
+          beamTip.sx,
+          beamTip.sy + 4,
+          44
+        );
+        const beamColor = vehicleId === 'cyber_gt' || vehicleId === 'peak_rocket' ? '56, 189, 248' : '254, 240, 138';
+        beamGrad.addColorStop(0, `rgba(${beamColor}, 0.28)`);
+        beamGrad.addColorStop(1, `rgba(${beamColor}, 0)`);
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.ellipse(
+          (noseStart.sx + beamTip.sx) * 0.5,
+          floorY - 1,
+          Math.max(16, Math.abs(beamTip.sx - noseStart.sx) * 0.75 + 14),
+          Math.max(6, pedRy * 0.5),
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+
         // Key light direction (slightly above & front-right of viewer)
         const lx = 0.36;
         const ly = 0.84;

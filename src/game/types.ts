@@ -542,6 +542,7 @@ export interface HudSnapshot {
   comboTimerRatio: number; // 0..1
   hasGhost: boolean;
   rivalDeltaMeters: number | null; // positive = player ahead of AI rival
+  rivalProgressRatio: number | null; // 0..1 progress along stage for live track pin
   hazardAlert: string | null;
   stuntBanner: { label: string; bonus: string; id: number } | null;
 }

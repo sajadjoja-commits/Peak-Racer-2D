@@ -24,7 +24,7 @@ public class UnityAdsPlugin extends Plugin {
     public static final String DEFAULT_GAME_ID = "800565711";
     public static final String DEFAULT_REWARDED_PLACEMENT = "BP_Rewarded_Android";
     public static final String DEFAULT_INTERSTITIAL_PLACEMENT = "BP_Interstitial_Android";
-    public static final boolean DEFAULT_TEST_MODE = true;
+    public static final boolean DEFAULT_TEST_MODE = false;
 
     private final Set<String> loadedPlacements = ConcurrentHashMap.newKeySet();
 

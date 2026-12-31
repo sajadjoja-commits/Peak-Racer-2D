@@ -160,9 +160,22 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                   </span>
                 )}
               </div>
+
+              <span className="h-5 w-px bg-white/15" aria-hidden="true" />
+
+              {/* Live Run Coins Counter */}
+              <div
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap"
+                data-testid="hud-run-coins"
+              >
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" />
+                <span className="font-mono-num text-xs font-black leading-none text-amber-300 tabular-nums sm:text-sm">
+                  +{hud.runCoins}
+                </span>
+              </div>
             </div>
 
-            {/* Row 2: Ultra-slim transparent status strip (Stage progress + Perk + Rival + Hazards) */}
+            {/* Row 2: Ultra-slim transparent status strip (Stage progress + Live Rival Pin + Perk + Hazards) */}
             <div className="flex flex-wrap items-center gap-1.5 px-1">
               {(hud.gameMode === 'stages' || hud.gameMode === 'hazards') && (
                 <div
@@ -170,7 +183,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                     hud.gameMode === 'hazards' ? 'border-rose-400/45' : 'border-white/12'
                   }`}
                 >
-                  <div className="h-1 w-14 overflow-hidden rounded-full bg-slate-800/90 sm:w-20">
+                  <div className="relative h-1.5 w-16 rounded-full bg-slate-800/90 sm:w-24">
                     <div
                       className={`h-full rounded-full transition-[width] duration-150 ${
                         hud.gameMode === 'hazards'
@@ -178,6 +191,20 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                           : 'bg-gradient-to-r from-amber-400 to-emerald-400'
                       }`}
                       style={{ width: `${stagePct}%` }}
+                    />
+                    {/* Live Crimson AI Rival Pin on Track Bar */}
+                    {hud.rivalProgressRatio !== null && (
+                      <span
+                        className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-500 ring-1 ring-white/90"
+                        style={{ left: `${Math.round(hud.rivalProgressRatio * 100)}%` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {/* Live Gold/Cyan Player Pin on Track Bar */}
+                    <span
+                      className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.9)] ring-1 ring-slate-950"
+                      style={{ left: `${stagePct}%` }}
+                      aria-hidden="true"
                     />
                   </div>
                   <span dir="rtl" className="text-[10px] font-extrabold leading-none text-slate-100">
@@ -594,7 +621,13 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
 
                 <div className="absolute inset-x-0 -bottom-0.5 flex items-baseline justify-center gap-0.5">
                   <span
-                    className="font-mono-num text-xs font-extrabold leading-none text-white sm:text-sm lg:text-lg"
+                    className={`font-mono-num text-xs font-extrabold leading-none transition-colors sm:text-sm lg:text-lg ${
+                      hud.nitroActive || hud.speedKmh >= 140
+                        ? 'text-cyan-300 drop-shadow-[0_0_8px_rgba(56,189,248,0.85)]'
+                        : hud.speedKmh >= 90
+                          ? 'text-amber-300'
+                          : 'text-white'
+                    }`}
                     data-testid="hud-speed"
                   >
                     {hud.speedKmh}

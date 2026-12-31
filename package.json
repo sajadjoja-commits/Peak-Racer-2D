@@ -1,7 +1,7 @@
 {
   "name": "peak-racer-2d",
   "private": true,
-  "version": "2.2.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
@@ -12,7 +12,7 @@
     "test": "for f in src/game/*.test.ts; do bun test \"$f\" || exit 1; done",
     "cap:sync": "npm run build && npx cap sync android",
     "cap:android": "npx cap open android",
-    "android:apk": "npm run cap:sync && chmod +x android/gradlew && ./android/gradlew -p android assembleDebug && mkdir -p releases && cp android/app/build/outputs/apk/debug/app-debug.apk releases/Peak-Racer-2D-latest.apk"
+    "android:apk": "npm run cap:sync && chmod +x android/gradlew && ./android/gradlew -p android assembleRelease bundleRelease"
   },
   "dependencies": {
     "@capacitor/android": "8",

@@ -13,6 +13,7 @@ import type {
   GhostSample,
   InputState,
   Particle,
+  RivalState,
   SkidMarkSegment,
   StuntEvent,
   UpgradeLevels,
@@ -45,6 +46,7 @@ export interface PhysicsCallbacks {
   onCheckpointPassed?: (bonusSeconds: number, index: number) => void;
   onBoostRamp?: () => void;
   onCrateSmash?: (rewardCoins: number, kind: BreakableCrate['kind']) => void;
+  onHazardImpact?: (kind: 'bridge' | 'river' | 'boulder' | 'lava') => void;
   onHardLanding?: (intensity: number) => void;
   onStuntLanded?: (events: StuntEvent[], x: number, y: number) => void;
   onNewBestPassed?: () => void;
@@ -113,6 +115,12 @@ export class GameSimulation {
   boostRampsHit = 0;
   recordedGhostSamples: GhostSample[] = [];
   private ghostSampleTimer = 0;
+
+  // Live AI Rival Racer + Extreme Hazard HUD Warning
+  rival: RivalState;
+  hazardAlert: string | null = null;
+  private hazardAlertTimer = 0;
+  private waterSplashTimer = 0;
 
   // Anime Squash & Stretch spring + Impact Flash + Tire Skid Marks
   squashX = 1;
@@ -215,6 +223,19 @@ export class GameSimulation {
     }
 
     this.body = this.createInitialBody();
+    const rivalPool: VehicleId[] = ['rally', 'cyber_gt', 'desert_beast', 'titan_6x6', 'monster'];
+    const rivalVeh = rivalPool.find((v) => v !== vehicleId) ?? 'rally';
+    const rivalStartX = VEHICLE_START_X + 75;
+    this.rival = {
+      active: gameMode === 'stages' || gameMode === 'hazards',
+      vehicleId: rivalVeh,
+      x: rivalStartX,
+      y: this.terrain.getSurfaceHeight(rivalStartX) - 34,
+      vx: 0,
+      angle: 0,
+      wheelSpin: 0,
+      beatBonusAwarded: false,
+    };
     this.stunts = createStuntTracker(this.body.angle);
     this.cameraX = this.body.x + 140;
     this.cameraY = this.body.y - 30;
@@ -870,15 +891,21 @@ export class GameSimulation {
       callbacks.onStuntLanded?.(scaledEvents, this.body.x, this.body.y);
     }
 
-    // Collect coins, fuel cans, Boost Ramps, Breakable Crates & record Ghost Racer telemetry
+    // Collect coins, fuel cans, Boost Ramps, Breakable Crates, Extreme Hazards & AI Rival
     if (!this.body.crashed) {
       this.updateCollectibles(simDt, callbacks);
       this.updateRoadInteractions(simDt, callbacks);
+      this.updateHazards(simDt, callbacks);
       this.recordGhostSample(dt);
     } else {
       this.comboCount = 0;
       this.comboMultiplier = 1;
       this.comboTimer = 0;
+    }
+    this.updateRival(simDt);
+    if (this.hazardAlertTimer > 0) {
+      this.hazardAlertTimer = Math.max(0, this.hazardAlertTimer - dt);
+      if (this.hazardAlertTimer <= 0) this.hazardAlert = null;
     }
 
     // Decay active Stunt Combo timer & grant bonus nitro recharge while combo is hot
@@ -999,12 +1026,17 @@ export class GameSimulation {
       this.victoryReached = true;
       this.gameOverReason = 'victory';
       this.trauma = Math.max(this.trauma, 0.35);
+      const beatRival = this.rival.active && !this.rival.beatBonusAwarded && this.body.x >= this.rival.x;
+      if (beatRival) {
+        this.rival.beatBonusAwarded = true;
+        this.runCoins += 250;
+      }
       this.addPopup(
         this.terrain.finishX,
         this.body.y - 98,
-        'خط النهاية!',
+        beatRival ? 'انتصار على المنافس! +250' : 'خط النهاية!',
         '#FBBF24',
-        'اكتملت المرحلة بنجاح',
+        beatRival ? 'هزمت المنافس وأكملت المرحلة' : 'اكتملت المرحلة بنجاح',
         1.32
       );
       const confettiColors = ['#F59E0B', '#22C55E', '#38BDF8', '#F43F5E', '#FDE047', '#A855F7'];
@@ -1096,7 +1128,7 @@ export class GameSimulation {
       b.nitroCharge > 0.04;
     b.nitroActive = wantsNitro;
     if (wantsNitro) {
-      b.nitroCharge = Math.max(0, b.nitroCharge - dt * 0.42);
+      b.nitroCharge = Math.max(0, b.nitroCharge - dt * 0.42 * this.stats.nitroBurnScale);
     } else if (this.equippedGadget === 'nitro') {
       b.nitroCharge = Math.min(1, b.nitroCharge + dt * this.stats.nitroRechargeRate);
     }
@@ -1768,8 +1800,8 @@ export class GameSimulation {
 
         const cosR = Math.cos(ramp.angle);
         const sinR = Math.sin(ramp.angle);
-        const launchBoost = 250;
-        b.vx = Math.min(this.stats.maxSpeed * 1.4, Math.max(b.vx + cosR * launchBoost, 520));
+        const launchBoost = 250 * this.stats.boostRampBonus;
+        b.vx = Math.min(this.stats.maxSpeed * 1.4, Math.max(b.vx + cosR * launchBoost, 520 * this.stats.boostRampBonus));
         b.vy = Math.min(b.vy + sinR * launchBoost - 145, -185);
         b.omega -= 0.45; // slight heroic nose-up jump attitude
         if (this.equippedGadget === 'nitro') {
@@ -2027,5 +2059,247 @@ export class GameSimulation {
         this.popups.splice(i, 1);
       }
     }
+  }
+
+  private setHazardAlert(msg: string, duration = 1.4): void {
+    this.hazardAlert = msg;
+    this.hazardAlertTimer = Math.max(this.hazardAlertTimer, duration);
+  }
+
+  /**
+   * Simulates the 4 Extreme Environmental Hazards:
+   * 1) Collapsing rickety bridges dropping plank-by-plank behind the player
+   * 2) Flowing river crossings with water drag & animated cyan-white anime splashes
+   * 3) Falling mountain boulders tumbling downhill when triggered
+   * 4) Erupting volcano lava geysers cycling calm -> warning -> roaring molten plume
+   */
+  private updateHazards(dt: number, callbacks: PhysicsCallbacks): void {
+    const b = this.body;
+    const resist = this.stats.hazardResistance; // 0..0.7 (Titan 6x6 = 0.70!)
+
+    // 1. Collapsing Bridges
+    for (let i = 0; i < this.terrain.bridges.length; i++) {
+      const br = this.terrain.bridges[i];
+      if (!br.collapsing) continue;
+      if (!br.collapseTriggered && b.x >= br.startX + 18 && b.x <= br.endX) {
+        br.collapseTriggered = true;
+        this.setHazardAlert('جسر ينهار! أسرع!', 1.8);
+        this.addPopup(b.x + 60, b.y - 78, 'جسر ينهار!', '#FB923C', 'اضغط البنزين أو النيترو!', 1.15);
+        callbacks.onHazardImpact?.('bridge');
+      }
+      if (br.collapseTriggered && (br.collapseProgress ?? 0) < 1.18) {
+        br.collapseProgress = Math.min(1.18, (br.collapseProgress ?? 0) + dt * 0.44);
+        br.sagOffset = Math.min(18, br.sagOffset + dt * 16);
+        const edgeX = br.startX + (br.endX - br.startX) * Math.min(1, br.collapseProgress);
+        if (Math.random() < 0.45 && edgeX < br.endX) {
+          const edgeY = this.terrain.getSurfaceHeight(edgeX);
+          this.spawnParticle(
+            edgeX,
+            edgeY + 4,
+            (Math.random() - 0.5) * 90,
+            60 + Math.random() * 110,
+            5.5,
+            2,
+            '#92400E',
+            0.55,
+            520,
+            'dirt'
+          );
+        }
+      }
+    }
+
+    // 2. Flowing River Crossings (water drag + bright anime water plumes)
+    const activeRiver = this.terrain.getRiverAt(b.x);
+    if (activeRiver && b.y + 34 >= activeRiver.waterY) {
+      const dragStrength = 0.72 * (1 - resist);
+      if (Math.abs(b.vx) > 45) {
+        b.vx *= Math.exp(-dragStrength * dt);
+      }
+      if (b.x < activeRiver.startX + 65) {
+        this.setHazardAlert('عبور نهر جارٍ!', 1.0);
+      }
+      this.waterSplashTimer += dt;
+      if (this.waterSplashTimer >= 0.045 && Math.abs(b.vx) > 55) {
+        this.waterSplashTimer = 0;
+        const splashCount = Math.abs(b.vx) > 220 ? 4 : 2;
+        for (let k = 0; k < splashCount; k++) {
+          this.spawnParticle(
+            b.x + (Math.random() - 0.5) * 58,
+            activeRiver.waterY,
+            -b.vx * 0.28 + (Math.random() - 0.5) * 110,
+            -110 - Math.random() * 165,
+            5.5 + Math.random() * 3.5,
+            1.5,
+            k % 2 === 0 ? '#E0F2FE' : '#38BDF8',
+            0.46 + Math.random() * 0.16,
+            540,
+            'water'
+          );
+        }
+      }
+    }
+
+    // 3. Falling Mountain Boulders / Landslides
+    for (let i = 0; i < this.terrain.boulders.length; i++) {
+      const rock = this.terrain.boulders[i];
+      if (!rock.triggered && b.x >= rock.triggerX) {
+        rock.triggered = true;
+        this.setHazardAlert('احذر! صخور متساقطة!', 1.7);
+      }
+      if (!rock.triggered) continue;
+      if (rock.x < b.x - 900) continue;
+
+      rock.vy += GRAVITY * 0.85 * dt;
+      rock.x += rock.vx * dt;
+      rock.y += rock.vy * dt;
+      rock.rotation += (rock.vx / Math.max(12, rock.radius)) * dt;
+
+      const groundY = this.terrain.getSurfaceHeight(rock.x);
+      if (rock.y + rock.radius >= groundY) {
+        rock.y = groundY - rock.radius;
+        if (rock.vy > 110) {
+          rock.vy = -rock.vy * 0.42;
+          for (let k = 0; k < 4; k++) {
+            this.spawnParticle(
+              rock.x,
+              groundY,
+              (Math.random() - 0.5) * 110,
+              -70 - Math.random() * 80,
+              4.5,
+              1,
+              '#78716C',
+              0.42,
+              460,
+              'dirt'
+            );
+          }
+        } else {
+          rock.vy = 0;
+        }
+        const norm = this.terrain.getSurfaceNormal(rock.x);
+        rock.vx += norm.nx * 240 * dt;
+        rock.vx = Math.max(-290, Math.min(-75, rock.vx));
+      }
+
+      if (!rock.hitPlayer && Math.hypot(rock.x - b.x, rock.y - b.y) < rock.radius + 36) {
+        rock.hitPlayer = true;
+        const knock = 1 - resist * 0.72;
+        b.vx *= Math.max(0.42, 1 - 0.46 * knock);
+        b.vy = Math.min(b.vy, -135 * knock);
+        b.omega -= 1.6 * knock;
+        this.trauma = Math.min(1, this.trauma + 0.52 * knock);
+        this.hitstop = Math.max(this.hitstop, 0.024);
+        this.impactFlash = Math.max(this.impactFlash, 0.72);
+        this.impactFlashColor = '#F97316';
+        this.addPopup(
+          rock.x,
+          rock.y - 42,
+          resist > 0.5 ? 'درع تايتان صدّ الصخرة!' : 'اصطدام صخري!',
+          resist > 0.5 ? '#38BDF8' : '#FB923C',
+          undefined,
+          1.12
+        );
+        for (let k = 0; k < 12; k++) {
+          this.spawnParticle(
+            rock.x,
+            rock.y,
+            (Math.random() - 0.5) * 240,
+            -90 - Math.random() * 170,
+            5.5,
+            1.5,
+            k % 2 === 0 ? '#78716C' : '#FACC15',
+            0.48,
+            520,
+            k % 3 === 0 ? 'spark' : 'dirt'
+          );
+        }
+        callbacks.onHazardImpact?.('boulder');
+      }
+    }
+
+    // 4. Erupting Volcano Lava Geysers
+    for (let i = 0; i < this.terrain.lavaGeysers.length; i++) {
+      const g = this.terrain.lavaGeysers[i];
+      if (g.hitCooldown > 0) g.hitCooldown = Math.max(0, g.hitCooldown - dt);
+      if (Math.abs(g.x - b.x) > 1200) continue;
+
+      const phase = (this.elapsedTime + g.cycleOffset) % 4.3;
+      g.warning = phase >= 1.8 && phase < 2.9;
+      g.active = phase >= 2.9;
+
+      if (g.warning && g.x > b.x && g.x - b.x < 360) {
+        this.setHazardAlert('احذر! فوّهة بركان تثور!', 1.0);
+      }
+
+      if (g.active && Math.random() < 0.42) {
+        this.spawnParticle(
+          g.x + (Math.random() - 0.5) * 26,
+          g.y - Math.random() * g.eruptHeight * 0.85,
+          (Math.random() - 0.5) * 75,
+          -140 - Math.random() * 170,
+          5.5,
+          1.5,
+          Math.random() > 0.4 ? '#FB923C' : '#FEF08A',
+          0.42,
+          260,
+          'spark'
+        );
+      }
+
+      if (
+        g.active &&
+        g.hitCooldown <= 0 &&
+        Math.abs(b.x - g.x) < 42 &&
+        b.y > g.y - g.eruptHeight &&
+        b.y < g.y + 24
+      ) {
+        g.hitCooldown = 1.4;
+        const knock = 1 - resist * 0.72;
+        b.vy = Math.min(b.vy, -280 * knock);
+        b.vx *= Math.max(0.55, 1 - 0.34 * knock);
+        this.trauma = Math.min(1, this.trauma + 0.55 * knock);
+        this.impactFlash = Math.max(this.impactFlash, 0.82);
+        this.impactFlashColor = '#EF4444';
+        this.addPopup(
+          g.x,
+          b.y - 68,
+          resist > 0.5 ? 'درع تايتان قاوم الحمم!' : 'انفجار حمم بركانية!',
+          resist > 0.5 ? '#38BDF8' : '#F87171',
+          undefined,
+          1.16
+        );
+        callbacks.onHazardImpact?.('lava');
+      }
+    }
+  }
+
+  /**
+   * Simulates the live AI Rival Racer along the exact terrain surface with smooth
+   * rubber-banded competitive speed so head-to-head races stay thrilling.
+   */
+  private updateRival(dt: number): void {
+    const r = this.rival;
+    if (!r.active) return;
+
+    const deltaX = this.body.x - r.x; // positive = player ahead
+    // Competitive rubber-band target speed matching player's upgrade tier
+    const baseCruise = Math.min(this.stats.maxSpeed * 0.74, 480);
+    const rubberBand = Math.max(-95, Math.min(155, deltaX * 0.28));
+    const targetSpeed = this.victoryReached ? 0 : Math.max(140, baseCruise + rubberBand);
+
+    r.vx += (targetSpeed - r.vx) * Math.min(1, dt * 2.6);
+    if (this.terrain.hasFinishLine && r.x >= this.terrain.finishX + 90) {
+      r.vx *= Math.exp(-3.5 * dt);
+    }
+    r.x += r.vx * dt;
+    r.wheelSpin += (r.vx / 24) * dt;
+
+    const groundY = this.terrain.getSurfaceHeight(r.x);
+    const norm = this.terrain.getSurfaceNormal(r.x);
+    const targetAngle = Math.atan2(norm.nx, -norm.ny);
+    const targetY = groundY - 34;
+    r.y += (targetY - r.y) * Math.min(1, dt * 14);
+    r.angle += (targetAngle - r.angle) * Math.min(1, dt * 12);
   }
 }

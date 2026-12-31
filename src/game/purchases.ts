@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { SaveData, VehicleId } from './types';
 
 export type PurchaseProductId =
@@ -144,6 +145,13 @@ interface CapacitorBillingWindow extends Window {
   Purchases?: NativeRevenueCatPlugin;
 }
 
+let registeredPlayBilling: NativeRevenueCatPlugin | null = null;
+try {
+  registeredPlayBilling = registerPlugin<NativeRevenueCatPlugin>('GooglePlayBilling');
+} catch {
+  registeredPlayBilling = null;
+}
+
 let billingInitialized = false;
 let activePurchasePromise: Promise<PurchaseResult> | null = null;
 
@@ -151,23 +159,35 @@ function isValidProductId(id: string): id is PurchaseProductId {
   return id in STORE_PRODUCTS;
 }
 
-function getNativeBillingPlugin(): NativeRevenueCatPlugin | null {
-  if (typeof window === 'undefined') return null;
-  const win = window as CapacitorBillingWindow;
-  if (!win.Capacitor?.isNativePlatform?.()) return null;
-  return (
-    win.Capacitor?.Plugins?.Purchases ??
-    win.Capacitor?.Plugins?.RevenueCat ??
-    win.Capacitor?.Plugins?.GooglePlayBilling ??
-    win.Purchases ??
-    null
-  );
-}
-
 export function isNativeBillingRuntime(): boolean {
   if (typeof window === 'undefined') return false;
+  try {
+    if (Capacitor?.isNativePlatform?.()) return true;
+  } catch {
+    // fallback
+  }
   const win = window as CapacitorBillingWindow;
   return Boolean(win.Capacitor?.isNativePlatform?.());
+}
+
+function getNativeBillingPlugin(): NativeRevenueCatPlugin | null {
+  if (!isNativeBillingRuntime()) return null;
+  try {
+    if (Capacitor?.isPluginAvailable?.('GooglePlayBilling') && registeredPlayBilling) {
+      return registeredPlayBilling;
+    }
+  } catch {
+    // fallback
+  }
+  const win = window as CapacitorBillingWindow;
+  return (
+    win.Capacitor?.Plugins?.GooglePlayBilling ??
+    win.Capacitor?.Plugins?.Purchases ??
+    win.Capacitor?.Plugins?.RevenueCat ??
+    win.Purchases ??
+    registeredPlayBilling ??
+    null
+  );
 }
 
 /** Reads non-consumable owned product IDs persisted in localStorage. */

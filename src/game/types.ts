@@ -17,9 +17,16 @@ export type BiomeId =
   | 'volcano'
   | 'tokyo';
 
-export type GameMode = 'stages' | 'endless' | 'time_attack';
+export type GameMode = 'stages' | 'endless' | 'time_attack' | 'hazards';
 
-export type VehicleId = 'buggy' | 'rally' | 'monster' | 'desert_beast' | 'peak_rocket';
+export type VehicleId =
+  | 'buggy'
+  | 'rally'
+  | 'monster'
+  | 'cyber_gt'
+  | 'titan_6x6'
+  | 'desert_beast'
+  | 'peak_rocket';
 
 export type UpgradeKey = 'engine' | 'suspension' | 'tires' | 'fuel' | 'awd';
 
@@ -148,6 +155,8 @@ export type VehiclePerkId =
   | 'eco_climber'
   | 'turbo_landing'
   | 'terrain_crusher'
+  | 'cyber_overdrive'
+  | 'hazard_armor'
   | 'gold_rollcage'
   | 'aero_jet';
 
@@ -362,6 +371,53 @@ export interface BridgeSpan {
   endY: number;
   valleyDepth: number;
   sagOffset: number;
+  collapsing?: boolean;
+  collapseTriggered?: boolean;
+  collapseProgress?: number; // 0..1 collapses plank-by-plank behind the car
+}
+
+export interface RiverHazard {
+  id: number;
+  startX: number;
+  endX: number;
+  waterY: number;
+  depth: number;
+  flowSpeed: number;
+}
+
+export interface FallingBoulder {
+  id: number;
+  triggerX: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  rotation: number;
+  triggered: boolean;
+  hitPlayer: boolean;
+}
+
+export interface LavaGeyser {
+  id: number;
+  x: number;
+  y: number;
+  cycleOffset: number;
+  eruptHeight: number;
+  active: boolean;
+  warning: boolean;
+  hitCooldown: number;
+}
+
+export interface RivalState {
+  active: boolean;
+  vehicleId: VehicleId;
+  x: number;
+  y: number;
+  vx: number;
+  angle: number;
+  wheelSpin: number;
+  beatBonusAwarded: boolean;
 }
 
 export interface TerrainProp {
@@ -409,7 +465,7 @@ export interface Particle {
   life: number;
   maxLife: number;
   gravity: number;
-  kind: 'dirt' | 'smoke' | 'spark' | 'nitro' | 'coin' | 'fuel' | 'leaf' | 'confetti' | 'gem';
+  kind: 'dirt' | 'smoke' | 'spark' | 'nitro' | 'coin' | 'fuel' | 'leaf' | 'confetti' | 'gem' | 'water';
 }
 
 export interface SkidMarkSegment {
@@ -485,5 +541,7 @@ export interface HudSnapshot {
   comboMultiplier: number; // 1..5
   comboTimerRatio: number; // 0..1
   hasGhost: boolean;
+  rivalDeltaMeters: number | null; // positive = player ahead of AI rival
+  hazardAlert: string | null;
   stuntBanner: { label: string; bonus: string; id: number } | null;
 }

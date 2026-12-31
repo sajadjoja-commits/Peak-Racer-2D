@@ -98,6 +98,7 @@ export function getLoadingStepLabel(mode: 'boot' | 'race', progressPct: number):
 }
 
 export function getModeBadgeLabel(mode: GameMode): string {
+  if (mode === 'hazards') return 'تحدي المخاطر';
   if (mode === 'endless') return 'اللعب المفتوح';
   if (mode === 'time_attack') return 'سباق الوقت';
   return 'وضع المراحل';

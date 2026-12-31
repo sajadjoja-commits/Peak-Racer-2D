@@ -430,11 +430,17 @@ export const GAME_MODES: Record<
     id: 'time_attack',
     name: 'سباق الوقت',
     subtitle: 'اعبر بوابات التوقيت قبل نفاد الثواني',
+    accent: '#10B981',
+  },
+  hazards: {
+    id: 'hazards',
+    name: 'تحدي المخاطر',
+    subtitle: 'جسور تنهار، صخور متساقطة، أنهار جارية، وبراكين ثائرة',
     accent: '#F43F5E',
   },
 };
 
-export const GAME_MODE_ORDER: GameMode[] = ['stages', 'endless', 'time_attack'];
+export const GAME_MODE_ORDER: GameMode[] = ['stages', 'hazards', 'endless', 'time_attack'];
 
 export const DAILY_REWARD_SCHEDULE = [150, 250, 350, 500, 700, 950, 1400];
 
@@ -631,6 +637,84 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     driverHeadLocalY: -34,
     roofLocalY: -44,
   },
+  cyber_gt: {
+    id: 'cyber_gt',
+    name: 'سايبر جي تي',
+    tagline: 'هايبركار مستقبلية بإضاءة نيون وسرعة خاطفة فوق المنصات والقفزات',
+    perk: {
+      id: 'cyber_overdrive',
+      name: 'دفعة السايبر',
+      shortLabel: 'نيترو أطول + منصات +18%',
+      description: 'يدوم النيترو لفترة أطول بـ 35% وتمنحك منصات التسريع دفعة أقوى بـ 18%.',
+      accentColor: '#38BDF8',
+    },
+    cost: 6500,
+    gemCost: 11,
+    primaryColor: '#0EA5E9',
+    secondaryColor: '#0F172A',
+    accentColor: '#F472B6',
+    chassisWidth: 124,
+    chassisHeight: 28,
+    wheelBaseHalf: 46,
+    rearWheelRadius: 23,
+    frontWheelRadius: 22,
+    mountOffsetY: 12,
+    restSuspension: 20,
+    minSuspension: 7,
+    maxSuspension: 32,
+    mass: 0.9,
+    inertia: 1280,
+    baseTorque: 1710,
+    baseMaxSpeed: 910,
+    baseSpringK: 390,
+    baseDamperC: 31,
+    baseGrip: 1.28,
+    baseFuelSeconds: 35,
+    airPitchStrength: 9.2,
+    wheelieStrength: 1.72,
+    driverHeadLocalX: -4,
+    driverHeadLocalY: -25,
+    roofLocalY: -34,
+  },
+  titan_6x6: {
+    id: 'titan_6x6',
+    name: 'تايتان المدرّع',
+    tagline: 'مدرّعة قمم جبارة تشق الأنهار والصخور المنهارة والحمم البركانية بثبات أسطوري',
+    perk: {
+      id: 'hazard_armor',
+      name: 'درع المخاطر',
+      shortLabel: 'مقاومة مخاطر + إنقاذ ×2',
+      description: 'يقاوم 70% من بطء الأنهار والحمم والصخور مع شحنتين تلقائيتين للإنقاذ من الانقلاب.',
+      accentColor: '#F97316',
+    },
+    cost: 11000,
+    gemCost: 16,
+    primaryColor: '#334155',
+    secondaryColor: '#0F172A',
+    accentColor: '#F97316',
+    chassisWidth: 136,
+    chassisHeight: 42,
+    wheelBaseHalf: 52,
+    rearWheelRadius: 31,
+    frontWheelRadius: 30,
+    mountOffsetY: 18,
+    restSuspension: 31,
+    minSuspension: 10,
+    maxSuspension: 48,
+    mass: 1.48,
+    inertia: 2300,
+    baseTorque: 1960,
+    baseMaxSpeed: 825,
+    baseSpringK: 480,
+    baseDamperC: 38,
+    baseGrip: 1.45,
+    baseFuelSeconds: 44,
+    airPitchStrength: 6.9,
+    wheelieStrength: 2.04,
+    driverHeadLocalX: -2,
+    driverHeadLocalY: -35,
+    roofLocalY: -46,
+  },
   desert_beast: {
     id: 'desert_beast',
     name: 'الوحش الصحراوي PRO',
@@ -717,6 +801,8 @@ export const VEHICLE_ORDER: VehicleId[] = [
   'buggy',
   'rally',
   'monster',
+  'cyber_gt',
+  'titan_6x6',
   'desert_beast',
   'peak_rocket',
 ];
@@ -961,6 +1047,8 @@ export function createDefaultEquippedSkins(): Record<VehicleId, VehicleSkinId> {
     buggy: 'stock',
     rally: 'stock',
     monster: 'stock',
+    cyber_gt: 'stock',
+    titan_6x6: 'stock',
     desert_beast: 'stock',
     peak_rocket: 'stock',
   };
@@ -1018,6 +1106,8 @@ export function createDefaultSaveData(): SaveData {
       buggy: createDefaultUpgrades(),
       rally: createDefaultUpgrades(),
       monster: createDefaultUpgrades(),
+      cyber_gt: createDefaultUpgrades(),
+      titan_6x6: createDefaultUpgrades(),
       desert_beast: createDefaultUpgrades(),
       peak_rocket: createDefaultUpgrades(),
     },
@@ -1521,6 +1611,9 @@ export interface EffectiveVehicleStats {
   rollcageCharges: number; // auto-recover saves per run
   maxSpeedKmhCap: number;
   passiveAeroGlide: boolean;
+  hazardResistance: number; // 0..1 resistance to river/lava/boulder drag
+  nitroBurnScale: number; // <1 means nitro lasts longer
+  boostRampBonus: number; // extra boost multiplier on boost ramps
 }
 
 export interface VehicleDisplayRatings {
@@ -1569,16 +1662,29 @@ export function computeEffectiveStats(
   // Apply each vehicle's signature Special Ability cleanly into effective stats
   const fuelBurnScale = perkId === 'eco_climber' ? 0.85 : 1.0;
   const stuntBonusMultiplier = perkId === 'eco_climber' ? 1.2 : 1.0;
-  const terrainPenaltyResistance = perkId === 'terrain_crusher' ? 0.65 : 0;
-  const landingShockReduction = perkId === 'terrain_crusher' ? 0.35 : 0;
+  const terrainPenaltyResistance =
+    perkId === 'terrain_crusher' ? 0.65 : perkId === 'hazard_armor' ? 0.55 : 0;
+  const landingShockReduction =
+    perkId === 'terrain_crusher' ? 0.35 : perkId === 'hazard_armor' ? 0.45 : 0;
   const landingBoostSpeed = perkId === 'turbo_landing' ? 135 : 0;
-  const rollcageCharges = perkId === 'gold_rollcage' ? 1 : 0;
+  const rollcageCharges =
+    perkId === 'hazard_armor' ? 2 : perkId === 'gold_rollcage' ? 1 : 0;
   const passiveAeroGlide = perkId === 'aero_jet';
+  const hazardResistance =
+    perkId === 'hazard_armor' ? 0.7 : perkId === 'terrain_crusher' ? 0.3 : 0;
+  const nitroBurnScale = perkId === 'cyber_overdrive' ? 0.72 : 1.0;
+  const boostRampBonus = perkId === 'cyber_overdrive' ? 1.18 : 1.0;
 
   const nitroThrust =
-    perkId === 'aero_jet' ? Math.round(baseNitroThrust * 1.22) : baseNitroThrust;
+    perkId === 'aero_jet'
+      ? Math.round(baseNitroThrust * 1.22)
+      : perkId === 'cyber_overdrive'
+        ? Math.round(baseNitroThrust * 1.12)
+        : baseNitroThrust;
   const nitroRechargeRate =
-    perkId === 'turbo_landing' ? baseNitroRecharge * 1.28 : baseNitroRecharge;
+    perkId === 'turbo_landing' || perkId === 'cyber_overdrive'
+      ? baseNitroRecharge * 1.28
+      : baseNitroRecharge;
   const magnetRadius =
     perkId === 'gold_rollcage' ? Math.max(115, gadgetMagnetRadius + 40) : gadgetMagnetRadius;
   const gliderGravityScale = passiveAeroGlide
@@ -1588,7 +1694,13 @@ export function computeEffectiveStats(
     ? Math.max(1.15, gadgetGliderDamping + 0.65)
     : gadgetGliderDamping;
   const maxSpeedKmhCap =
-    perkId === 'aero_jet' ? 235 : perkId === 'gold_rollcage' ? 215 : 200;
+    perkId === 'aero_jet'
+      ? 235
+      : perkId === 'cyber_overdrive'
+        ? 228
+        : perkId === 'gold_rollcage'
+          ? 215
+          : 200;
 
   return {
     torque: v.baseTorque * (1 + eng * 0.105),
@@ -1611,6 +1723,9 @@ export function computeEffectiveStats(
     rollcageCharges,
     maxSpeedKmhCap,
     passiveAeroGlide,
+    hazardResistance,
+    nitroBurnScale,
+    boostRampBonus,
   };
 }
 
@@ -1780,6 +1895,8 @@ export function parseSaveData(raw: string | null): SaveData {
       buggy: { ...createDefaultUpgrades(), ...(parsed.upgrades?.buggy ?? {}) },
       rally: { ...createDefaultUpgrades(), ...(parsed.upgrades?.rally ?? {}) },
       monster: { ...createDefaultUpgrades(), ...(parsed.upgrades?.monster ?? {}) },
+      cyber_gt: { ...createDefaultUpgrades(), ...(parsed.upgrades?.cyber_gt ?? {}) },
+      titan_6x6: { ...createDefaultUpgrades(), ...(parsed.upgrades?.titan_6x6 ?? {}) },
       desert_beast: { ...createDefaultUpgrades(), ...(parsed.upgrades?.desert_beast ?? {}) },
       peak_rocket: { ...createDefaultUpgrades(), ...(parsed.upgrades?.peak_rocket ?? {}) },
     };
@@ -1812,6 +1929,8 @@ export function parseSaveData(raw: string | null): SaveData {
       buggy: pickEquippedSkin('buggy'),
       rally: pickEquippedSkin('rally'),
       monster: pickEquippedSkin('monster'),
+      cyber_gt: pickEquippedSkin('cyber_gt'),
+      titan_6x6: pickEquippedSkin('titan_6x6'),
       desert_beast: pickEquippedSkin('desert_beast'),
       peak_rocket: pickEquippedSkin('peak_rocket'),
     };

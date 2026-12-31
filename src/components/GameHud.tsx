@@ -154,7 +154,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                 >
                   {hud.distance}m
                 </span>
-                {hud.gameMode === 'stages' && (
+                {(hud.gameMode === 'stages' || hud.gameMode === 'hazards') && (
                   <span className="font-mono-num text-[9px] font-semibold text-slate-300/85 tabular-nums sm:text-[10px] lg:text-xs">
                     /{hud.stageLength}m
                   </span>
@@ -162,18 +162,26 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
               </div>
             </div>
 
-            {/* Row 2: Ultra-slim transparent status strip (Stage progress + Perk + Time/Shield) — NO heavy dark box */}
+            {/* Row 2: Ultra-slim transparent status strip (Stage progress + Perk + Rival + Hazards) */}
             <div className="flex flex-wrap items-center gap-1.5 px-1">
-              {hud.gameMode === 'stages' && (
-                <div className="hud-glass flex items-center gap-1.5 rounded-full border border-white/12 px-2 py-0.5">
+              {(hud.gameMode === 'stages' || hud.gameMode === 'hazards') && (
+                <div
+                  className={`hud-glass flex items-center gap-1.5 rounded-full border px-2 py-0.5 ${
+                    hud.gameMode === 'hazards' ? 'border-rose-400/45' : 'border-white/12'
+                  }`}
+                >
                   <div className="h-1 w-14 overflow-hidden rounded-full bg-slate-800/90 sm:w-20">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-150"
+                      className={`h-full rounded-full transition-[width] duration-150 ${
+                        hud.gameMode === 'hazards'
+                          ? 'bg-gradient-to-r from-rose-500 to-amber-400'
+                          : 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                      }`}
                       style={{ width: `${stagePct}%` }}
                     />
                   </div>
                   <span dir="rtl" className="text-[10px] font-extrabold leading-none text-slate-100">
-                    {hud.stageName}
+                    {hud.gameMode === 'hazards' ? `مخاطر · ${hud.stageName}` : hud.stageName}
                   </span>
                 </div>
               )}
@@ -234,6 +242,23 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                 )}
               </div>
 
+              {hud.rivalDeltaMeters !== null && (
+                <div
+                  dir="rtl"
+                  data-testid="hud-rival-badge"
+                  className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-black sm:text-[10px] ${
+                    hud.rivalDeltaMeters >= 0
+                      ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200'
+                      : 'border-rose-400/55 bg-rose-500/22 text-rose-200'
+                  }`}
+                >
+                  <span>المنافس</span>
+                  <span className="font-mono-num" dir="ltr">
+                    {hud.rivalDeltaMeters >= 0 ? `+${hud.rivalDeltaMeters}m` : `${hud.rivalDeltaMeters}m`}
+                  </span>
+                </div>
+              )}
+
               {hud.comboMultiplier >= 2 && (
                 <div
                   dir="rtl"
@@ -250,6 +275,16 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                       style={{ width: `${Math.round(hud.comboTimerRatio * 100)}%` }}
                     />
                   </div>
+                </div>
+              )}
+
+              {hud.hazardAlert && (
+                <div
+                  dir="rtl"
+                  data-testid="hud-hazard-alert"
+                  className="animate-pulse rounded-full border border-rose-400/80 bg-rose-600/35 px-2.5 py-0.5 text-[10px] font-black text-amber-100 shadow-[0_0_14px_rgba(244,63,94,0.5)]"
+                >
+                  ⚠ {hud.hazardAlert}
                 </div>
               )}
 

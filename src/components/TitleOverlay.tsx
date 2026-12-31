@@ -60,9 +60,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
     const playSubtitle =
       save.selectedMode === 'stages'
         ? `${activeBiome.name} · ${activeBiome.stageLengthMeters}m`
-        : save.selectedMode === 'endless'
-          ? `${activeBiome.name} · الأفضل ${save.bestEndlessDistance}m`
-          : `${activeBiome.name} · الأفضل ${save.bestTimeAttackDistance}m`;
+        : save.selectedMode === 'hazards'
+          ? `${activeBiome.name} · مخاطر وجسور`
+          : save.selectedMode === 'endless'
+            ? `${activeBiome.name} · الأفضل ${save.bestEndlessDistance}m`
+            : `${activeBiome.name} · الأفضل ${save.bestTimeAttackDistance}m`;
 
     return (
       <div
@@ -301,9 +303,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
 
             {/* Action Menu Stack */}
             <div className="pointer-events-auto flex w-full flex-col gap-1.5 lg:gap-2.5">
-              {/* Modes Segmented Switcher */}
+              {/* Modes Segmented Switcher (4 modes: Stages, Hazards, Endless, Time Attack) */}
               <div
-                className="hud-glass grid grid-cols-3 gap-1 rounded-xl border border-white/18 p-1"
+                className="hud-glass grid grid-cols-4 gap-1 rounded-xl border border-white/18 p-1"
                 role="radiogroup"
                 aria-label="أوضاع اللعب"
               >
@@ -318,7 +320,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = React.memo(
                       aria-checked={isActive}
                       data-testid={`mode-btn-${modeId}`}
                       onClick={() => onSelectMode(modeId)}
-                      className={`min-h-[30px] rounded-lg px-1.5 py-1 text-[11px] font-black transition-all active:scale-95 sm:min-h-[32px] lg:min-h-[38px] lg:text-xs ${
+                      className={`min-h-[30px] whitespace-nowrap rounded-lg px-1 py-1 text-[9.5px] font-black transition-all active:scale-95 sm:min-h-[32px] sm:text-[10.5px] lg:min-h-[38px] lg:text-xs ${
                         isActive
                           ? 'text-slate-950 shadow'
                           : 'text-slate-200 hover:bg-white/8 hover:text-white'

@@ -325,6 +325,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             )}
 
+            <a
+              href="./privacy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[30px] items-center rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1 text-[10px] font-black text-sky-200 transition-all hover:bg-sky-500/25 active:scale-95"
+            >
+              سياسة الخصوصية
+            </a>
+
             {!confirmReset ? (
               <button
                 type="button"

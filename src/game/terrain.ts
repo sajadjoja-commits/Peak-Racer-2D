@@ -6,9 +6,12 @@ import type {
   BridgeSpan,
   CheckpointGate,
   CoinEntity,
+  FallingBoulder,
   FuelCanEntity,
   GameMode,
   GemEntity,
+  LavaGeyser,
+  RiverHazard,
   TerrainProp,
 } from './types';
 
@@ -44,6 +47,9 @@ export class TerrainWorld {
   readonly stageLengthMeters: number;
   readonly finishX: number;
   readonly bridges: BridgeSpan[] = [];
+  readonly rivers: RiverHazard[] = [];
+  readonly boulders: FallingBoulder[] = [];
+  readonly lavaGeysers: LavaGeyser[] = [];
   readonly coins: CoinEntity[] = [];
   readonly gems: GemEntity[] = [];
   readonly checkpoints: CheckpointGate[] = [];
@@ -54,6 +60,9 @@ export class TerrainWorld {
 
   private generatedUntilX = -600;
   private nextBridgeIndex = 0;
+  private nextRiverMeter = 68;
+  private nextBoulderMeter = 96;
+  private nextLavaMeter = 138;
   private nextFuelMeter = 215;
   private nextCoinClusterMeter = 14;
   private nextGemMeter = 420;
@@ -66,12 +75,17 @@ export class TerrainWorld {
   constructor(biomeId: BiomeId, seed?: number, gameMode: GameMode = 'stages') {
     this.biomeId = biomeId;
     this.gameMode = gameMode;
-    this.hasFinishLine = gameMode === 'stages';
+    this.hasFinishLine = gameMode === 'stages' || gameMode === 'hazards';
     const biomeCfg = BIOMES[biomeId];
     this.stageLengthMeters = biomeCfg.stageLengthMeters;
     this.finishX = this.hasFinishLine
       ? VEHICLE_START_X + this.stageLengthMeters * PIXELS_PER_METER
       : Number.POSITIVE_INFINITY;
+    if (gameMode !== 'hazards') {
+      this.nextRiverMeter = 155;
+      this.nextBoulderMeter = 185;
+      this.nextLavaMeter = biomeId === 'volcano' ? 105 : 999999;
+    }
 
     const biomeSeeds: Record<BiomeId, number> = {
       highlands: 1047,
@@ -202,17 +216,35 @@ export class TerrainWorld {
       }
     }
 
+    // Carve shallow smooth river beds for flowing river crossings
+    for (let i = 0; i < this.rivers.length; i++) {
+      const r = this.rivers[i];
+      if (x >= r.startX && x <= r.endX) {
+        const t = (x - r.startX) / (r.endX - r.startX);
+        const dip = Math.sin(t * Math.PI);
+        h += dip * dip * r.depth;
+      }
+    }
+
     return h;
   }
 
   /**
-   * Active drivable surface height (bridge deck if over a bridge, otherwise ground height).
+   * Active drivable surface height (bridge deck if over an intact bridge plank, otherwise ground height).
    */
   getSurfaceHeight(x: number): number {
     for (let i = 0; i < this.bridges.length; i++) {
       const b = this.bridges[i];
       if (x >= b.startX && x <= b.endX) {
         const t = (x - b.startX) / (b.endX - b.startX);
+        const collapseProg = b.collapseProgress ?? 0;
+        // Once planks behind progress wave have collapsed, deck drops away into the canyon!
+        if (b.collapsing && collapseProg > 0.04 && t < collapseProg - 0.1) {
+          const fallDrop = Math.min(1, (collapseProg - 0.1 - t) * 5.2);
+          const linearY = b.startY + (b.endY - b.startY) * t;
+          const groundY = this.getGroundHeight(x);
+          return linearY + (groundY - linearY) * fallDrop;
+        }
         const linearY = b.startY + (b.endY - b.startY) * t;
         const style = BIOMES[this.biomeId].bridgeStyle;
         const baseCat = style === 'wood' ? 9 : style === 'stone' ? -4 : -2;
@@ -228,6 +260,16 @@ export class TerrainWorld {
       const b = this.bridges[i];
       if (x >= b.startX && x <= b.endX) {
         return b;
+      }
+    }
+    return null;
+  }
+
+  getRiverAt(x: number): RiverHazard | null {
+    for (let i = 0; i < this.rivers.length; i++) {
+      const r = this.rivers[i];
+      if (x >= r.startX && x <= r.endX) {
+        return r;
       }
     }
     return null;
@@ -251,9 +293,10 @@ export class TerrainWorld {
     const horizonX = Math.max(targetX + 2600, this.generatedUntilX);
     if (horizonX <= this.generatedUntilX) return;
 
-    // 1. Bridges first
+    // 1. Bridges (collapsing rickety bridges in Hazards mode and alternating bridges in regular modes)
+    const isHazardMode = this.gameMode === 'hazards';
     while (true) {
-      const bridgeMeter = 215 + this.nextBridgeIndex * 285;
+      const bridgeMeter = (isHazardMode ? 125 : 215) + this.nextBridgeIndex * (isHazardMode ? 195 : 285);
       const startX = bridgeMeter * PIXELS_PER_METER;
       if (startX > horizonX) break;
       const spanMeters = 12 + Math.floor(hash1D(this.nextBridgeIndex, this.seed + 501) * 5);
@@ -263,6 +306,7 @@ export class TerrainWorld {
       if (!overlapsFinish) {
         const startY = this.getGroundHeight(startX);
         const endY = this.getGroundHeight(endX);
+        const collapsing = isHazardMode || this.nextBridgeIndex % 2 === 1;
         this.bridges.push({
           id: this.nextEntityId++,
           startX,
@@ -271,6 +315,9 @@ export class TerrainWorld {
           endY,
           valleyDepth: 140 + hash1D(this.nextBridgeIndex, this.seed + 517) * 58,
           sagOffset: 0,
+          collapsing,
+          collapseTriggered: false,
+          collapseProgress: 0,
         });
       }
       this.nextBridgeIndex++;
@@ -509,6 +556,101 @@ export class TerrainWorld {
       }
       const crateGap = 64 + Math.round(hash1D(this.nextCrateMeter, this.seed + 971) * 34);
       this.nextCrateMeter += crateGap;
+    }
+
+    // 6d. Flowing River Crossings (hazards mode + river/valley worlds)
+    const allowRivers =
+      isHazardMode ||
+      this.biomeId === 'highlands' ||
+      this.biomeId === 'baghdad' ||
+      this.biomeId === 'forest' ||
+      this.biomeId === 'kurdistan';
+    if (allowRivers) {
+      while (this.nextRiverMeter * PIXELS_PER_METER <= horizonX) {
+        const rxStart = this.nextRiverMeter * PIXELS_PER_METER;
+        const widthPx = (6 + Math.floor(hash1D(this.nextRiverMeter, this.seed + 1103) * 4)) * PIXELS_PER_METER;
+        const rxEnd = rxStart + widthPx;
+        const overlapsBridge = this.bridges.some(
+          (b) => rxEnd > b.startX - 90 && rxStart < b.endX + 90
+        );
+        const nearFinish = this.hasFinishLine && rxEnd > this.finishX - 240 && rxStart < this.finishX + 240;
+        if (!overlapsBridge && !nearFinish) {
+          const bankY = Math.max(this.getGroundHeight(rxStart), this.getGroundHeight(rxEnd));
+          this.rivers.push({
+            id: this.nextEntityId++,
+            startX: rxStart,
+            endX: rxEnd,
+            waterY: bankY + 8,
+            depth: 26 + hash1D(this.nextRiverMeter, this.seed + 1117) * 12,
+            flowSpeed: 1.4 + hash1D(this.nextRiverMeter, this.seed + 1129) * 0.9,
+          });
+        }
+        const riverGap = isHazardMode
+          ? 122 + Math.round(hash1D(this.nextRiverMeter, this.seed + 1151) * 42)
+          : 265 + Math.round(hash1D(this.nextRiverMeter, this.seed + 1151) * 75);
+        this.nextRiverMeter += riverGap;
+      }
+    }
+
+    // 6e. Falling Mountain Boulders / Landslides
+    const allowBoulders =
+      isHazardMode ||
+      this.biomeId === 'kurdistan' ||
+      this.biomeId === 'volcano' ||
+      this.biomeId === 'snow' ||
+      this.biomeId === 'desert';
+    if (allowBoulders) {
+      while (this.nextBoulderMeter * PIXELS_PER_METER <= horizonX) {
+        const bx = this.nextBoulderMeter * PIXELS_PER_METER;
+        const inBridge = this.getBridgeAt(bx) !== null;
+        const nearFinish = this.hasFinishLine && Math.abs(bx - this.finishX) < 220;
+        if (!inBridge && !nearFinish) {
+          const groundY = this.getSurfaceHeight(bx);
+          this.boulders.push({
+            id: this.nextEntityId++,
+            triggerX: bx - 360,
+            x: bx + 85,
+            y: groundY - 260,
+            vx: -115 - hash1D(this.nextBoulderMeter, this.seed + 1213) * 65,
+            vy: 0,
+            radius: 19 + hash1D(this.nextBoulderMeter, this.seed + 1223) * 8,
+            rotation: 0,
+            triggered: false,
+            hitPlayer: false,
+          });
+        }
+        const bGap = isHazardMode
+          ? 116 + Math.round(hash1D(this.nextBoulderMeter, this.seed + 1237) * 42)
+          : 250 + Math.round(hash1D(this.nextBoulderMeter, this.seed + 1237) * 70);
+        this.nextBoulderMeter += bGap;
+      }
+    }
+
+    // 6f. Erupting Volcano Lava Geysers (hazards mode + volcano world)
+    const allowLava = isHazardMode || this.biomeId === 'volcano';
+    if (allowLava) {
+      while (this.nextLavaMeter * PIXELS_PER_METER <= horizonX) {
+        const lx = this.nextLavaMeter * PIXELS_PER_METER;
+        const inBridge = this.getBridgeAt(lx) !== null;
+        const inRiver = this.getRiverAt(lx) !== null;
+        const nearFinish = this.hasFinishLine && Math.abs(lx - this.finishX) < 200;
+        if (!inBridge && !inRiver && !nearFinish) {
+          this.lavaGeysers.push({
+            id: this.nextEntityId++,
+            x: lx,
+            y: this.getSurfaceHeight(lx),
+            cycleOffset: hash1D(this.nextLavaMeter, this.seed + 1301) * 4.3,
+            eruptHeight: 118 + hash1D(this.nextLavaMeter, this.seed + 1319) * 34,
+            active: false,
+            warning: false,
+            hitCooldown: 0,
+          });
+        }
+        const lGap = isHazardMode
+          ? 135 + Math.round(hash1D(this.nextLavaMeter, this.seed + 1361) * 42)
+          : 175 + Math.round(hash1D(this.nextLavaMeter, this.seed + 1361) * 50);
+        this.nextLavaMeter += lGap;
+      }
     }
 
     this.generatedUntilX = horizonX;

@@ -305,17 +305,17 @@ export class SoundEngine {
     // Switch acoustic engine waveform & filter profile when vehicle changes
     if (this.lastVehicleType !== vehicleType) {
       this.lastVehicleType = vehicleType;
-      if (vehicleType === 'peak_rocket') {
+      if (vehicleType === 'peak_rocket' || vehicleType === 'cyber_gt') {
         this.engineOsc1.type = 'triangle';
         this.engineOsc2.type = 'sine';
         this.engineSubOsc.type = 'sine';
-        this.engineFilter.Q.setTargetAtTime(2.2, now, 0.05);
+        this.engineFilter.Q.setTargetAtTime(vehicleType === 'cyber_gt' ? 3.2 : 2.2, now, 0.05);
         if (this.turboOsc) this.turboOsc.type = 'triangle';
-      } else if (vehicleType === 'monster') {
+      } else if (vehicleType === 'monster' || vehicleType === 'titan_6x6') {
         this.engineOsc1.type = 'sawtooth';
         this.engineOsc2.type = 'square';
         this.engineSubOsc.type = 'triangle';
-        this.engineFilter.Q.setTargetAtTime(5.2, now, 0.05);
+        this.engineFilter.Q.setTargetAtTime(vehicleType === 'titan_6x6' ? 5.8 : 5.2, now, 0.05);
         if (this.turboOsc) this.turboOsc.type = 'sine';
       } else if (vehicleType === 'desert_beast') {
         this.engineOsc1.type = 'sawtooth';
@@ -348,30 +348,38 @@ export class SoundEngine {
 
     const gearRatio = gear === 1 ? 1.0 : gear === 2 ? 0.86 : gear === 3 ? 0.78 : 0.72;
     const basePitch =
-      vehicleType === 'desert_beast'
-        ? 34
-        : vehicleType === 'monster'
-          ? 31
-          : vehicleType === 'peak_rocket'
-            ? 74
-            : vehicleType === 'rally'
-              ? 60
-              : 48;
+      vehicleType === 'titan_6x6'
+        ? 27
+        : vehicleType === 'desert_beast'
+          ? 34
+          : vehicleType === 'monster'
+            ? 31
+            : vehicleType === 'peak_rocket'
+              ? 74
+              : vehicleType === 'cyber_gt'
+                ? 68
+                : vehicleType === 'rally'
+                  ? 60
+                  : 48;
     const pitchSpan =
-      vehicleType === 'desert_beast'
-        ? 98
-        : vehicleType === 'monster'
-          ? 70
-          : vehicleType === 'peak_rocket'
-            ? 205
-            : vehicleType === 'rally'
-              ? 156
-              : 114;
+      vehicleType === 'titan_6x6'
+        ? 64
+        : vehicleType === 'desert_beast'
+          ? 98
+          : vehicleType === 'monster'
+            ? 70
+            : vehicleType === 'peak_rocket'
+              ? 205
+              : vehicleType === 'cyber_gt'
+                ? 185
+                : vehicleType === 'rally'
+                  ? 156
+                  : 114;
     const slowPitchScale = 1 - sm * 0.36;
     const freq = (basePitch + Math.max(0, Math.min(1, rpm)) * pitchSpan) * gearRatio * slowPitchScale;
 
     const osc2Ratio =
-      vehicleType === 'peak_rocket'
+      vehicleType === 'peak_rocket' || vehicleType === 'cyber_gt'
         ? 1.5
         : vehicleType === 'desert_beast'
           ? 0.67
@@ -379,19 +387,23 @@ export class SoundEngine {
             ? 1.25
             : 0.5;
     const subRatio =
-      vehicleType === 'monster' ? 0.42 : vehicleType === 'peak_rocket' ? 2.0 : 0.75;
+      vehicleType === 'monster' || vehicleType === 'titan_6x6'
+        ? 0.42
+        : vehicleType === 'peak_rocket' || vehicleType === 'cyber_gt'
+          ? 2.0
+          : 0.75;
 
     this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.045);
     this.engineOsc2.frequency.setTargetAtTime(freq * osc2Ratio, now, 0.045);
     this.engineSubOsc.frequency.setTargetAtTime(freq * subRatio, now, 0.045);
 
     const cutoffScale =
-      vehicleType === 'monster'
-        ? 0.78
+      vehicleType === 'monster' || vehicleType === 'titan_6x6'
+        ? 0.76
         : vehicleType === 'rally'
           ? 1.26
-          : vehicleType === 'peak_rocket'
-            ? 1.4
+          : vehicleType === 'peak_rocket' || vehicleType === 'cyber_gt'
+            ? 1.38
             : 1.0;
     const cutoff =
       (165 + rpm * 560 + Math.abs(throttle) * 280 + (nitroActive ? 340 : 0)) *

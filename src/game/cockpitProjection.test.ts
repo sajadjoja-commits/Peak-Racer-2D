@@ -97,7 +97,7 @@ test('cockpit suspension impulse responds to compression and clamps cleanly on h
   assert.ok(Math.abs(heavyLanding.targetRollRad) > 0 && Math.abs(heavyLanding.targetRollRad) <= 0.045);
 });
 
-test('CockpitRenderer renders cleanly without throwing across all 10 biomes and 5 vehicles at 640x360', async () => {
+test('CockpitRenderer renders cleanly without throwing across all 10 biomes and 7 vehicles at 640x360', async () => {
   const { CockpitRenderer } = await import('./cockpitRenderer');
   const { GameSimulation } = await import('./physics');
   const { BIOME_ORDER, VEHICLE_ORDER, createDefaultUpgrades } = await import('./progression');

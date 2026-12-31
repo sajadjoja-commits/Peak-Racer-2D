@@ -531,5 +531,39 @@ test('Ghost Racer records telemetry during runs and smoothly interpolates saved 
   assert.ok(pose.y > 270 && pose.y < 290, `at t=0.5s ghost y should interpolate near 280, got ${pose.y}`);
 });
 
+test('Hazards mode spawns collapsing bridges, flowing rivers, falling boulders, lava geysers, and active AI Rival', () => {
+  const sim = new GameSimulation(
+    'volcano',
+    'titan_6x6',
+    createDefaultUpgrades(),
+    'nitro',
+    { nitro: 1, magnet: 1, glider: 1 },
+    undefined,
+    0,
+    'hazards'
+  );
+
+  // Verify Titan 6x6 starts with 2 rollcage charges and AI rival is active
+  assert.equal(sim.rollcageChargesRemaining, 2, 'Titan 6x6 should start with 2 rollcage charges');
+  assert.equal(sim.rival.active, true, 'AI Rival should be active in hazards mode');
+
+  // Force terrain generation along the stage so all hazard families spawn
+  sim.terrain.ensureGenerated(18000);
+  assert.ok(
+    sim.terrain.bridges.some((b) => b.collapsing),
+    'hazards mode should spawn collapsing bridges'
+  );
+  assert.ok(sim.terrain.rivers.length > 0, 'hazards mode should spawn flowing rivers');
+  assert.ok(sim.terrain.boulders.length > 0, 'hazards mode should spawn falling mountain boulders');
+  assert.ok(sim.terrain.lavaGeysers.length > 0, 'volcano hazards mode should spawn lava geysers');
+
+  const initialRivalX = sim.rival.x;
+  for (let i = 0; i < 60; i++) {
+    sim.step(1 / 60, { gas: true, brake: false, nitro: false });
+  }
+  assert.ok(sim.rival.x > initialRivalX + 60, 'AI Rival should race forward along terrain');
+});
+
+
 
 

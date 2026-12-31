@@ -549,7 +549,8 @@ export class GameRenderer {
     // 5b. Persistent Tire Skid Marks (rubber, mud, sand, snow & neon trails)
     this.drawSkidMarks(ctx, sim, minX, maxX);
 
-    // 5c. Interactive Boost Ramps & Breakable Crates
+    // 5c. Interactive Boost Ramps, Breakable Crates & Extreme Environmental Hazards
+    this.drawExtremeHazards(ctx, sim, minX, maxX, t);
     this.drawBoostRamps(ctx, sim, minX, maxX, t);
     this.drawBreakableCrates(ctx, sim, minX, maxX, t);
 
@@ -564,8 +565,9 @@ export class GameRenderer {
     // 7. Collectibles (3D spinning shimmering coins, pulsing red beacon fuel cans & rare gems)
     this.drawCollectibles(ctx, sim, minX, maxX, t);
 
-    // 7b. Translucent Holographic Ghost Racer (replay of player's best run on this stage)
+    // 7b. Translucent Holographic Ghost Racer & Live AI Rival Racer
     this.drawGhostRacer(ctx, sim, t);
+    this.drawRivalRacer(ctx, sim, minX, maxX, t);
 
     // 8. Soft Dynamic Sloped Ground Shadow & Real-Time Vehicle Road Lighting Spill
     this.drawVehicleGroundShadow(ctx, sim);
@@ -819,6 +821,374 @@ export class GameRenderer {
     ctx.ellipse(84, 0, 96, 15 * falloff, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    ctx.restore();
+  }
+
+  /**
+   * Renders all 4 Extreme Environmental Hazards:
+   * - Flowing blue animated rivers filling carved valleys
+   * - Collapsing bridge warning signs & cracked splintering planks
+   * - Spinning falling mountain boulders + cliff landslide warning badges
+   * - Erupting volcano lava geysers (calm vent -> amber warning -> molten plume)
+   */
+  private drawExtremeHazards(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    // 1. Flowing Rivers (translucent sparkling blue water + animated foam currents)
+    for (let i = 0; i < sim.terrain.rivers.length; i++) {
+      const r = sim.terrain.rivers[i];
+      if (r.endX < minX - 40 || r.startX > maxX + 40) continue;
+      ctx.save();
+      const grad = ctx.createLinearGradient(0, r.waterY - 4, 0, r.waterY + r.depth + 22);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.78)');
+      grad.addColorStop(0.5, 'rgba(2, 132, 199, 0.86)');
+      grad.addColorStop(1, 'rgba(7, 89, 133, 0.94)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(r.startX, r.waterY);
+      const steps = 14;
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps;
+        const wx = r.startX + (r.endX - r.startX) * u;
+        const wave = Math.sin(u * 12 + time * 4.5 * r.flowSpeed) * 2.4;
+        ctx.lineTo(wx, r.waterY + wave);
+      }
+      ctx.lineTo(r.endX, r.waterY + r.depth + 26);
+      ctx.lineTo(r.startX, r.waterY + r.depth + 26);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sparkling surface foam crest & flowing current streaks
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.86)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps;
+        const wx = r.startX + (r.endX - r.startX) * u;
+        const wave = Math.sin(u * 12 + time * 4.5 * r.flowSpeed) * 2.4;
+        if (s === 0) ctx.moveTo(wx, r.waterY + wave);
+        else ctx.lineTo(wx, r.waterY + wave);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+      ctx.lineWidth = 1.8;
+      const riverW = r.endX - r.startX;
+      for (let f = 0; f < 4; f++) {
+        const u = ((f * 0.25 + time * 0.28 * r.flowSpeed) % 1);
+        const fx = r.startX + u * (riverW - 26);
+        const fy = r.waterY + 7 + (f % 2) * 7;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(fx + 22, fy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2. Collapsing Bridge Hazard Warning Sign & Falling Plank Visuals
+    for (let i = 0; i < sim.terrain.bridges.length; i++) {
+      const br = sim.terrain.bridges[i];
+      if (!br.collapsing || br.endX < minX - 40 || br.startX > maxX + 40) continue;
+      const pulse = 0.72 + 0.28 * Math.sin(time * 9);
+      ctx.save();
+      // Amber/Red hazard warning sign at bridge entrance
+      const sx = br.startX - 18;
+      const sy = br.startY - 42;
+      ctx.fillStyle = '#451A03';
+      ctx.fillRect(sx - 2, sy + 14, 4, 30);
+      ctx.fillStyle = br.collapseTriggered ? '#EF4444' : '#F59E0B';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = pulse;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 14);
+      ctx.lineTo(sx + 15, sy + 14);
+      ctx.lineTo(sx - 15, sy + 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#090D14';
+      ctx.font = '900 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', sx, sy + 4);
+
+      // Visual tumbling planks dropping down behind collapse front
+      const prog = br.collapseProgress ?? 0;
+      if (prog > 0.05) {
+        const planks = 7;
+        for (let p = 0; p < planks; p++) {
+          const u = (p + 0.5) / planks;
+          if (u < prog - 0.04) {
+            const drop = Math.min(1, (prog - 0.04 - u) * 2.2);
+            const px = br.startX + (br.endX - br.startX) * u;
+            const py = br.startY + (br.endY - br.startY) * u + drop * drop * 110;
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, 1 - drop * 0.9);
+            ctx.translate(px, py);
+            ctx.rotate(drop * (p % 2 === 0 ? 1.4 : -1.2));
+            ctx.fillStyle = '#78350F';
+            ctx.strokeStyle = '#090D14';
+            ctx.lineWidth = 1.6;
+            ctx.fillRect(-16, -4, 32, 8);
+            ctx.strokeRect(-16, -4, 32, 8);
+            ctx.restore();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // 3. Falling Mountain Boulders & Cliff Warning Icon
+    for (let i = 0; i < sim.terrain.boulders.length; i++) {
+      const rock = sim.terrain.boulders[i];
+      if (rock.x < minX - 80 || rock.x > maxX + 180) continue;
+
+      if (!rock.triggered && rock.x > sim.body.x && rock.x - sim.body.x < 520) {
+        // Flashing overhead landslide warning icon above drop zone
+        const gy = sim.terrain.getSurfaceHeight(rock.x);
+        const flash = 0.55 + 0.45 * Math.sin(time * 12);
+        ctx.save();
+        ctx.globalAlpha = flash;
+        ctx.translate(rock.x - 45, gy - 84);
+        ctx.fillStyle = '#EF4444';
+        ctx.strokeStyle = '#090D14';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -14);
+        ctx.lineTo(15, 12);
+        ctx.lineTo(-15, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FFF';
+        ctx.font = '900 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('!', 0, 3);
+        ctx.restore();
+        continue;
+      }
+
+      if (!rock.triggered) continue;
+      ctx.save();
+      ctx.translate(rock.x, rock.y);
+      ctx.rotate(rock.rotation);
+      const r = rock.radius;
+      ctx.fillStyle = '#57534E';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let v = 0; v < 8; v++) {
+        const a = (v / 8) * Math.PI * 2;
+        const jitter = v % 2 === 0 ? 1.04 : 0.84;
+        const vx = Math.cos(a) * r * jitter;
+        const vy = Math.sin(a) * r * jitter;
+        if (v === 0) ctx.moveTo(vx, vy);
+        else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Sunlit angular rock facet
+      ctx.fillStyle = '#A8A29E';
+      ctx.beginPath();
+      ctx.arc(-r * 0.25, -r * 0.25, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 4. Erupting Volcano Lava Geysers
+    for (let i = 0; i < sim.terrain.lavaGeysers.length; i++) {
+      const g = sim.terrain.lavaGeysers[i];
+      if (g.x < minX - 80 || g.x > maxX + 80) continue;
+      ctx.save();
+      ctx.translate(g.x, g.y);
+
+      // Dark volcanic crater vent embedded into the track
+      ctx.fillStyle = '#1C1917';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-26, 4);
+      ctx.lineTo(-16, -9);
+      ctx.lineTo(16, -9);
+      ctx.lineTo(26, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing magma rim inside crater
+      const glowPulse = 0.65 + 0.35 * Math.sin(time * 10 + g.id);
+      ctx.fillStyle = g.active
+        ? '#FEF08A'
+        : g.warning
+          ? `rgba(251, 146, 60, ${glowPulse.toFixed(2)})`
+          : 'rgba(220, 38, 38, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(0, -7, 13, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (g.warning) {
+        // Bubbling warning glow column right before eruption
+        const warnGrad = ctx.createLinearGradient(0, -8, 0, -48);
+        warnGrad.addColorStop(0, 'rgba(249, 115, 22, 0.65)');
+        warnGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+        ctx.fillStyle = warnGrad;
+        ctx.fillRect(-14, -48, 28, 40);
+      } else if (g.active) {
+        // Full roaring molten lava column!
+        const sway = Math.sin(time * 24 + g.id) * 5;
+        const h = g.eruptHeight;
+        const outerGrad = ctx.createLinearGradient(0, -6, 0, -h);
+        outerGrad.addColorStop(0, '#EF4444');
+        outerGrad.addColorStop(0.55, '#F97316');
+        outerGrad.addColorStop(1, 'rgba(250, 204, 21, 0.15)');
+        ctx.fillStyle = outerGrad;
+        ctx.beginPath();
+        ctx.moveTo(-16, -6);
+        ctx.quadraticCurveTo(-20 + sway, -h * 0.55, -8 + sway, -h);
+        ctx.lineTo(8 + sway, -h);
+        ctx.quadraticCurveTo(20 + sway, -h * 0.55, 16, -6);
+        ctx.closePath();
+        ctx.fill();
+
+        // White-gold molten core jet
+        ctx.fillStyle = 'rgba(254, 249, 195, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(-7, -6);
+        ctx.lineTo(-3 + sway * 0.6, -h * 0.86);
+        ctx.lineTo(3 + sway * 0.6, -h * 0.86);
+        ctx.lineTo(7, -6);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders the live AI Rival Racer driving on the track alongside the player.
+   */
+  private drawRivalRacer(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minX: number,
+    maxX: number,
+    time: number
+  ): void {
+    const r = sim.rival;
+    if (!r.active || r.x < minX - 140 || r.x > maxX + 140) return;
+
+    const cfg = VEHICLES[r.vehicleId];
+    const hw = cfg.chassisWidth * 0.46;
+    const hh = cfg.chassisHeight * 0.46;
+
+    ctx.save();
+    ctx.translate(r.x, r.y);
+
+    // Floating crimson "المنافس" badge above rival car
+    ctx.save();
+    ctx.translate(0, -hh - 32);
+    ctx.fillStyle = 'rgba(24, 9, 18, 0.82)';
+    ctx.strokeStyle = '#FB7185';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-30, -10, 60, 19, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FECDD3';
+    ctx.font = '900 10px Cairo, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('المنافس', 0, -0.5);
+    ctx.restore();
+
+    ctx.rotate(r.angle);
+
+    // Rival ground contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(0, hh + 16, hw * 0.96, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sleek crimson-violet cel-shaded rival sports racer body
+    const bodyGrad = ctx.createLinearGradient(0, -hh - 14, 0, hh);
+    bodyGrad.addColorStop(0, '#F43F5E');
+    bodyGrad.addColorStop(0.55, '#9F1239');
+    bodyGrad.addColorStop(1, '#1E1B4B');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#090D14';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-hw, 6);
+    ctx.lineTo(-hw + 4, -hh);
+    ctx.lineTo(-hw * 0.35, -hh - 15);
+    ctx.lineTo(hw * 0.25, -hh - 15);
+    ctx.lineTo(hw * 0.56, -hh + 2);
+    ctx.lineTo(hw + 4, 2);
+    ctx.lineTo(hw, 10);
+    ctx.lineTo(-hw, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Racing stripe + tinted visor
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(-hw + 6, -2, hw * 1.75, 4);
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.22, -hh - 12);
+    ctx.lineTo(hw * 0.2, -hh - 12);
+    ctx.lineTo(hw * 0.44, -hh + 1);
+    ctx.lineTo(-hw * 0.24, -hh + 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing exhaust flame when moving fast
+    if (r.vx > 160) {
+      const flick = 10 + Math.sin(time * 42) * 4;
+      ctx.fillStyle = '#FB923C';
+      ctx.beginPath();
+      ctx.moveTo(-hw, 2);
+      ctx.lineTo(-hw - flick, 4);
+      ctx.lineTo(-hw, 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Twin spinning alloy wheels
+    const wheelR = 17;
+    for (const wx of [-hw * 0.62, hw * 0.62]) {
+      ctx.save();
+      ctx.translate(wx, hh + 3);
+      ctx.rotate(r.wheelSpin);
+      ctx.fillStyle = '#18181B';
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, wheelR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FDA4AF';
+      ctx.beginPath();
+      ctx.arc(0, 0, wheelR * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#18181B';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-wheelR * 0.44, 0);
+      ctx.lineTo(wheelR * 0.44, 0);
+      ctx.moveTo(0, -wheelR * 0.44);
+      ctx.lineTo(0, wheelR * 0.44);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -6645,6 +7015,115 @@ export class GameRenderer {
       ctx.strokeRect(hw - 2, -10, 6.5, 19);
       ctx.fillStyle = '#FEF9C3';
       ctx.fillRect(hw - 5.5, -10, 4.5, 8);
+    } else if (cfg.id === 'cyber_gt') {
+      // Sleek wedge cyberpunk hypercar with neon cyan/pink trim & split rear wing
+      const bodyGrad = ctx.createLinearGradient(0, cfg.roofLocalY, 0, 12);
+      bodyGrad.addColorStop(0, cfg.primaryColor);
+      bodyGrad.addColorStop(0.55, '#0F172A');
+      bodyGrad.addColorStop(1, '#020617');
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = '#090D14';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 8);
+      ctx.lineTo(-hw + 4, -12);
+      ctx.lineTo(-22, -14);
+      ctx.lineTo(-6, cfg.roofLocalY);
+      ctx.lineTo(18, cfg.roofLocalY + 2);
+      ctx.lineTo(hw - 6, -6);
+      ctx.lineTo(hw + 4, 5);
+      ctx.lineTo(hw - 2, 11);
+      ctx.lineTo(-hw + 2, 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing neon side blade & diffuser strip
+      ctx.strokeStyle = cfg.accentColor;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 6, 4);
+      ctx.lineTo(hw - 8, 2);
+      ctx.stroke();
+
+      // Tinted angular visor glass
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.moveTo(-2, cfg.roofLocalY + 3);
+      ctx.lineTo(16, cfg.roofLocalY + 5);
+      ctx.lineTo(28, -8);
+      ctx.lineTo(0, -10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Low-slung twin-blade aero rear spoiler
+      ctx.fillStyle = cfg.secondaryColor;
+      ctx.strokeStyle = cfg.accentColor;
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(-hw - 4, -22, 18, 4.5);
+      ctx.strokeRect(-hw - 4, -22, 18, 4.5);
+      ctx.fillRect(-hw + 5, -18, 4, 8);
+
+      // Sharp laser LED headlight & crimson cyber tail bar
+      ctx.fillStyle = '#E0F2FE';
+      ctx.fillRect(hw - 8, -4, 9, 4.5);
+      ctx.fillStyle = '#F43F5E';
+      ctx.fillRect(-hw - 1, -8, 4.5, 6);
+    } else if (cfg.id === 'titan_6x6') {
+      // Heavy armored 6x6 expedition juggernaut with beveled steel plates & roof floodlights
+      const armorGrad = ctx.createLinearGradient(0, cfg.roofLocalY, 0, 14);
+      armorGrad.addColorStop(0, cfg.primaryColor);
+      armorGrad.addColorStop(0.65, '#1E293B');
+      armorGrad.addColorStop(1, '#0B1120');
+      ctx.fillStyle = armorGrad;
+      ctx.strokeStyle = '#070B12';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 10);
+      ctx.lineTo(-hw + 2, -20);
+      ctx.lineTo(-22, -20);
+      ctx.lineTo(-14, cfg.roofLocalY);
+      ctx.lineTo(24, cfg.roofLocalY);
+      ctx.lineTo(36, -15);
+      ctx.lineTo(hw - 3, -12);
+      ctx.lineTo(hw + 3, 2);
+      ctx.lineTo(hw - 2, 12);
+      ctx.lineTo(-hw + 2, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Reinforced orange hazard armor trim & riveted side plate
+      ctx.fillStyle = cfg.accentColor;
+      ctx.fillRect(-hw + 8, -6, hw * 1.8, 5);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(-hw + 6, -24, 34, 6); // heavy cargo rack
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.arc(24, cfg.roofLocalY - 3, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Armored sloped windshield
+      ctx.fillStyle = '#7DD3FC';
+      ctx.strokeStyle = '#070B12';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(8, cfg.roofLocalY + 4);
+      ctx.lineTo(22, cfg.roofLocalY + 4);
+      ctx.lineTo(31, -13);
+      ctx.lineTo(10, -13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Heavy front ramming bullbar & armored LED headlamps
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#070B12';
+      ctx.lineWidth = 2;
+      ctx.fillRect(hw - 1, -11, 7, 21);
+      ctx.strokeRect(hw - 1, -11, 7, 21);
+      ctx.fillStyle = '#FEF08A';
+      ctx.fillRect(hw - 6, -9, 5, 7);
     } else if (cfg.id === 'desert_beast') {
       // Matte obsidian & molten gold Trophy-Truck PRO livery over the lifted frame
       ctx.fillStyle = '#0F172A';
@@ -7066,6 +7545,21 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(p.x - sz * 0.18, p.y - sz * 0.3, sz * 0.42, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'water') {
+        // Glossy anime river splash droplets aligned to velocity
+        const ang = Math.atan2(p.vy, p.vx);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+        ctx.strokeStyle = 'rgba(12, 74, 110, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sz * 1.35, sz * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.beginPath();
+        ctx.ellipse(sz * 0.25, -sz * 0.16, sz * 0.42, sz * 0.22, 0, 0, Math.PI * 2);
+        ctx.fill();
       } else if (p.kind === 'gem') {
         // Crystalline diamond shard particle with ink outline
         ctx.translate(p.x, p.y);
@@ -7453,8 +7947,13 @@ export function renderVehiclePreviewCanvas(
     'stages',
     skinId
   );
-  const scale = vehicleId === 'monster' || vehicleId === 'desert_beast' ? 0.9 : 1.02;
-  ctx.translate(w * 0.5, h * 0.62);
+  const fitScale = Math.min(w / 172, h / 86);
+  const sizeMul =
+    vehicleId === 'monster' || vehicleId === 'desert_beast' || vehicleId === 'titan_6x6'
+      ? 0.86
+      : 0.95;
+  const scale = fitScale * sizeMul;
+  ctx.translate(w * 0.5, h * 0.65);
   ctx.scale(scale, scale);
 
   // Garage floor shadow

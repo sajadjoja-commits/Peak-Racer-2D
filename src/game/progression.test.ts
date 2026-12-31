@@ -14,6 +14,8 @@ import {
   countClaimableDailyMissions,
   createDefaultSaveData,
   createDefaultUpgrades,
+  GAME_MODE_ORDER,
+  GAME_MODES,
   getBiomeGemUnlockCost,
   getClaimableRewardsCount,
   getDailyMissionProgress,
@@ -450,5 +452,36 @@ test('saveBestGhostForBiome stores best run per biome, caps samples, and sanitiz
   assert.equal(restored.ghostsByBiome.dubai, undefined);
   assert.equal((restored.ghostsByBiome as Record<string, unknown>).invalid_biome, undefined);
 });
+
+test('v2.2.0 adds Cyber GT, Titan 6x6, and Extreme Hazards mode with balanced perks and persistence', () => {
+  assert.equal(VEHICLE_ORDER.length, 7, 'should expose all 7 vehicles');
+  assert.ok(VEHICLE_ORDER.includes('cyber_gt'));
+  assert.ok(VEHICLE_ORDER.includes('titan_6x6'));
+  assert.ok(GAME_MODE_ORDER.includes('hazards'));
+  assert.equal(GAME_MODES.hazards.id, 'hazards');
+
+  const cyberStats = computeEffectiveStats('cyber_gt', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  assert.ok(cyberStats.nitroBurnScale < 0.75, 'Cyber GT should burn nitro much slower');
+  assert.ok(cyberStats.boostRampBonus >= 1.15, 'Cyber GT should gain Boost Ramp bonus');
+
+  const titanStats = computeEffectiveStats('titan_6x6', createDefaultUpgrades(), 'nitro', {
+    nitro: 1,
+    magnet: 1,
+    glider: 1,
+  });
+  assert.ok(titanStats.hazardResistance >= 0.65, 'Titan 6x6 should resist 70% of hazard slowdowns/knocks');
+  assert.equal(titanStats.rollcageCharges, 2, 'Titan 6x6 should start with 2 auto-recovery rollcage charges');
+
+  const save = createDefaultSaveData();
+  const roundTrip = parseSaveData(JSON.stringify({ ...save, selectedMode: 'hazards' }));
+  assert.equal(roundTrip.selectedMode, 'hazards');
+  assert.ok(roundTrip.upgrades.cyber_gt !== undefined);
+  assert.ok(roundTrip.upgrades.titan_6x6 !== undefined);
+});
+
 
 

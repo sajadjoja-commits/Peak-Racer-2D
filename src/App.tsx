@@ -55,6 +55,7 @@ import {
   VEHICLES,
 } from './game/progression';
 import { GameRenderer } from './game/renderer';
+import { PIXELS_PER_METER } from './game/terrain';
 import type {
   BiomeId,
   CameraViewMode,
@@ -71,6 +72,8 @@ import type {
   VehicleId,
   VehicleSkinId,
 } from './game/types';
+
+const QUICK_TUTORIAL_STORAGE_KEY = 'peak_racer_tutorial_seen_v1';
 
 function getBestMetersForMode(save: SaveData): number {
   if (save.selectedMode === 'endless') return save.bestEndlessDistance;
@@ -110,10 +113,13 @@ function createInitialHud(save: SaveData): HudSnapshot {
     vehiclePerkName: vehicle.perk.name,
     vehiclePerkAccent: vehicle.perk.accentColor,
     vehiclePerkFlashing: false,
-    vehiclePerkCharges: vehicle.perk.id === 'gold_rollcage' ? 1 : null,
+    vehiclePerkCharges:
+      vehicle.perk.id === 'hazard_armor' ? 2 : vehicle.perk.id === 'gold_rollcage' ? 1 : null,
     comboMultiplier: 1,
     comboTimerRatio: 0,
     hasGhost: Boolean(save.ghostsByBiome?.[save.selectedBiome]),
+    rivalDeltaMeters: null,
+    hazardAlert: null,
     stuntBanner: null,
   };
 }
@@ -153,6 +159,7 @@ export default function App() {
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [adBusy, setAdBusy] = useState(false);
   const [victoryCoinsDoubled, setVictoryCoinsDoubled] = useState(false);
+  const [quickTutorialVisible, setQuickTutorialVisible] = useState(false);
   const [lastFreeGemClaim, setLastFreeGemClaim] = useState<number>(() =>
     getLastFreeGemAdClaimTime()
   );
@@ -178,6 +185,7 @@ export default function App() {
   const soundRef = useRef<SoundEngine | null>(null);
   const resizeCanvasRef = useRef<(() => void) | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const tutorialTimerRef = useRef<number | null>(null);
   const prevNitroActiveRef = useRef<boolean>(false);
 
   // Track already-banked run earnings so Mid-Stage Revive never double-counts coins or gems
@@ -331,9 +339,10 @@ export default function App() {
       clearInputs();
 
       const mode = sim.gameMode;
+      const isStageRun = mode === 'stages' || mode === 'hazards';
       const stageLength = BIOMES[curSave.selectedBiome].stageLengthMeters;
       const dist =
-        reason === 'victory' && mode === 'stages'
+        reason === 'victory' && isStageRun
           ? Math.max(sim.distanceMeters, stageLength)
           : sim.distanceMeters;
 
@@ -371,7 +380,7 @@ export default function App() {
       let completionBonus = 0;
       let completionGems = 0;
 
-      if (reason === 'victory' && mode === 'stages') {
+      if (reason === 'victory' && isStageRun) {
         const stageRes = completeStageAndUnlockNext(updatedSave, curSave.selectedBiome);
         updatedSave = stageRes.save;
         unlockedNextBiome = stageRes.unlockedNextBiome;
@@ -394,7 +403,7 @@ export default function App() {
         checkpointsPassed: sim.checkpointsPassed,
         vehicleId: curSave.selectedVehicle,
         biomeId: curSave.selectedBiome,
-        stageCleared: reason === 'victory' && mode === 'stages',
+        stageCleared: reason === 'victory' && isStageRun,
         completionBonus,
         completionGems,
         unlockedNextBiome,
@@ -424,6 +433,19 @@ export default function App() {
     [clearInputs]
   );
 
+  const dismissQuickTutorial = useCallback(() => {
+    if (tutorialTimerRef.current !== null) {
+      window.clearTimeout(tutorialTimerRef.current);
+      tutorialTimerRef.current = null;
+    }
+    setQuickTutorialVisible(false);
+    try {
+      window.localStorage.setItem(QUICK_TUTORIAL_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const startRun = useCallback(
     (overrideSave?: SaveData, playLaunchFanfare = false) => {
       soundRef.current?.unlock();
@@ -447,6 +469,22 @@ export default function App() {
       setPhase('playing');
       if (playLaunchFanfare) {
         soundRef.current?.playRaceStart();
+      }
+      // Show a crisp 3.8-second non-blocking quick tutorial on the player's very first race
+      try {
+        if (window.localStorage.getItem(QUICK_TUTORIAL_STORAGE_KEY) !== '1') {
+          window.localStorage.setItem(QUICK_TUTORIAL_STORAGE_KEY, '1');
+          setQuickTutorialVisible(true);
+          if (tutorialTimerRef.current !== null) {
+            window.clearTimeout(tutorialTimerRef.current);
+          }
+          tutorialTimerRef.current = window.setTimeout(() => {
+            setQuickTutorialVisible(false);
+            tutorialTimerRef.current = null;
+          }, 3800);
+        }
+      } catch {
+        // ignore storage errors
       }
     },
     [buildSimulation, clearInputs]
@@ -1090,12 +1128,49 @@ export default function App() {
 
   const handlePedalChange = useCallback(
     (key: keyof InputState, pressed: boolean) => {
-      if (pressed) soundRef.current?.unlock();
+      if (pressed) {
+        soundRef.current?.unlock();
+        if (quickTutorialVisible) dismissQuickTutorial();
+      }
       touchInputRef.current[key] = pressed;
       syncCombinedInput();
     },
-    [syncCombinedInput]
+    [dismissQuickTutorial, quickTutorialVisible, syncCombinedInput]
   );
+
+  // Android hardware Back button hook invoked by MainActivity.java
+  useEffect(() => {
+    const win = window as unknown as { __peakRacerHandleBack?: () => boolean };
+    win.__peakRacerHandleBack = () => {
+      if (isAdOverlayActive() || loadingActiveRef.current) {
+        return true;
+      }
+      if (anyModalOpenRef.current) {
+        setGarageOpen(false);
+        setShopOpen(false);
+        setStagesOpen(false);
+        setRewardsOpen(false);
+        setSettingsOpen(false);
+        return true;
+      }
+      if (phaseRef.current === 'playing') {
+        handlePause();
+        return true;
+      }
+      if (phaseRef.current === 'paused' || phaseRef.current === 'gameover') {
+        handleMainMenu();
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete win.__peakRacerHandleBack;
+      if (tutorialTimerRef.current !== null) {
+        window.clearTimeout(tutorialTimerRef.current);
+        tutorialTimerRef.current = null;
+      }
+    };
+  }, [handleMainMenu, handlePause]);
 
   // Unified Keyboard Input & Focus-Loss Hygiene
   useEffect(() => {
@@ -1330,6 +1405,11 @@ export default function App() {
         soundRef.current?.playCrateSmash();
         haptics.landing(0.42);
       },
+      onHazardImpact: (kind: 'bridge' | 'river' | 'boulder' | 'lava') => {
+        const intensity = kind === 'bridge' ? 0.55 : kind === 'river' ? 0.35 : 0.85;
+        soundRef.current?.playThud(intensity);
+        haptics.landing(intensity);
+      },
       onHardLanding: (intensity: number) => {
         soundRef.current?.playThud(intensity);
         haptics.landing(intensity);
@@ -1367,7 +1447,7 @@ export default function App() {
         };
       },
       onPerkTriggered: (perkId: string, label: string, sublabel: string) => {
-        if (perkId === 'gold_rollcage') {
+        if (perkId === 'gold_rollcage' || perkId === 'hazard_armor') {
           soundRef.current?.playRevive();
         } else {
           soundRef.current?.playCheckpoint();
@@ -1522,6 +1602,10 @@ export default function App() {
               comboTimerRatio:
                 COMBO_DURATION > 0 ? Math.max(0, Math.min(1, sim.comboTimer / COMBO_DURATION)) : 0,
               hasGhost: sim.ghostRecording !== null,
+              rivalDeltaMeters: sim.rival.active
+                ? Math.round((sim.body.x - sim.rival.x) / PIXELS_PER_METER)
+                : null,
+              hazardAlert: sim.hazardAlert,
               stuntBanner: stuntBannerRef.current
                 ? {
                     label: stuntBannerRef.current.label,
@@ -1653,6 +1737,23 @@ export default function App() {
           onPause={handlePause}
           onRestart={() => startRun()}
         />
+      )}
+
+      {/* Brief Non-Blocking First-Time Quick Tutorial Pill */}
+      {quickTutorialVisible && phase === 'playing' && !loadingActive && !anyModalOpen && (
+        <div
+          dir="rtl"
+          data-testid="quick-tutorial-pill"
+          onClick={dismissQuickTutorial}
+          className="racing-modal-enter fixed left-1/2 top-[70px] z-30 flex max-w-[92vw] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full border border-sky-400/55 bg-[#07101E]/92 px-3.5 py-1.5 text-[11px] font-black text-sky-100 shadow-[0_10px_28px_rgba(2,132,199,0.35)] backdrop-blur-md sm:text-xs"
+        >
+          <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
+            تحكم سريع
+          </span>
+          <span className="truncate">
+            يمين: بنزين / رفع الأنف · يسار: فرامل / توازن بالهواء · نيترو: اندفاع فوري
+          </span>
+        </div>
       )}
 
       {/* Pause Modal */}

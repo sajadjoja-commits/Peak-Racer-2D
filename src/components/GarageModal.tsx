@@ -228,7 +228,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   vehicleId={save.selectedVehicle}
                   skinId={activeSkinId}
                   gadgetId={save.equippedGadget}
-                  className="h-[92px] w-full sm:h-[104px]"
+                  className="h-[110px] w-full sm:h-[124px]"
                 />
               </div>
 

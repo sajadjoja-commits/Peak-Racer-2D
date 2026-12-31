@@ -26,6 +26,7 @@ import type {
 } from '../game/types';
 import type { ShopTab } from './ShopModal';
 import { StudioModalBackdrop } from './StudioModalBackdrop';
+import { Vehicle3DPreview } from './Vehicle3DPreview';
 
 const UPGRADE_ACCENTS: Record<UpgradeKey, { color: string; border: string }> = {
   engine: { color: '#F59E0B', border: 'border-amber-400/35' },
@@ -88,7 +89,6 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onUpgradeGadget,
 }) => {
   const [tab, setTab] = useState<GarageTab>('upgrades');
-  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const selectedVehicleCfg = VEHICLES[save.selectedVehicle];
   const activeSkinId = save.equippedSkins?.[save.selectedVehicle] ?? 'stock';
@@ -101,17 +101,6 @@ export const GarageModal: React.FC<GarageModalProps> = ({
     save.gadgetLevels
   );
   const { speedPct, torquePct, gripPct } = computeVehicleRatings(effStats);
-
-  useEffect(() => {
-    if (previewCanvasRef.current) {
-      renderVehiclePreviewCanvas(
-        previewCanvasRef.current,
-        save.selectedVehicle,
-        save.equippedGadget,
-        activeSkinId
-      );
-    }
-  }, [save.selectedVehicle, save.equippedGadget, activeSkinId, tab]);
 
   return (
     <StudioModalBackdrop ariaLabel="الكراج والترقيات" testId="garage-modal" accent="sky">
@@ -233,12 +222,13 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 </span>
               </div>
 
-              {/* Live Vehicle Canvas Stage */}
-              <div className="my-1 flex items-center justify-center rounded-lg border border-white/8 bg-[#070C14]/70 px-1 py-0.5">
-                <canvas
-                  ref={previewCanvasRef}
-                  className="h-[86px] w-full sm:h-[98px]"
-                  aria-label={selectedVehicleCfg.name}
+              {/* Live Interactive 3D Turntable Showroom */}
+              <div className="my-1 overflow-hidden rounded-lg border border-sky-400/22 bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.14),rgba(7,12,20,0.92)_74%)]">
+                <Vehicle3DPreview
+                  vehicleId={save.selectedVehicle}
+                  skinId={activeSkinId}
+                  gadgetId={save.equippedGadget}
+                  className="h-[92px] w-full sm:h-[104px]"
                 />
               </div>
 

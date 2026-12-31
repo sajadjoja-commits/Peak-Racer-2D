@@ -138,6 +138,7 @@ export class GameRenderer {
   private cockpitRenderer = new CockpitRenderer();
   private cockpitBlend = 0;
   private terrainPts: { x: number; y: number }[] = [];
+  private cameraBankRad = 0;
 
   constructor() {
     for (let i = 0; i < 6; i++) {
@@ -461,8 +462,14 @@ export class GameRenderer {
     // 1. Atmospheric Sky, Sun & Fluffy Sunlit Clouds (quality-scaled volumetric rays & cloud passes)
     this.drawSkyAndClouds(ctx, biome, width, height, sim.cameraX, t, quality);
 
-    // 2. 4-Layer Atmospheric Parallax Mountains, Pine Forest Ridges & Drifting God-Rays
+    // 2. 4-Layer Atmospheric Parallax Mountains, Skylines & 3D Vertical Altitude Shift
+    const groundRefY = sim.terrain.getSurfaceHeight(sim.body.x);
+    const altitudeLift = Math.max(-70, Math.min(220, groundRefY - sim.cameraY - 40));
+    const vertParallaxShift = Math.max(-18, Math.min(34, altitudeLift * 0.14));
+    ctx.save();
+    ctx.translate(0, vertParallaxShift);
     this.drawParallaxBackdrop(ctx, biome, width, height, sim.cameraX, t);
+    ctx.restore();
 
     // 2b. Soft Atmospheric Horizon Depth Haze & Cinematic Sun Bloom (medium/high quality)
     if (quality !== 'low') {
@@ -481,6 +488,23 @@ export class GameRenderer {
       : 0;
     const shakeX = totalShake > 0.001 ? Math.sin(t * 73) * totalShake * 14 : 0;
     const shakeY = totalShake > 0.001 ? Math.cos(t * 61) * totalShake * 12 : 0;
+
+    // Smooth Dynamic 3D Camera Banking (subtle ±1.9° tilt on high speed, jumps & nitro)
+    const speedFactor = Math.min(1, Math.abs(sim.body.vx) / 520);
+    const targetBank =
+      sim.body.crashed || !shakeEnabled
+        ? 0
+        : Math.max(
+            -0.032,
+            Math.min(
+              0.032,
+              Math.sin(sim.body.angle) * 0.022 * speedFactor +
+                (sim.body.nitroActive ? -0.012 : 0)
+            )
+          );
+    if (dt > 0) {
+      this.cameraBankRad += (targetBank - this.cameraBankRad) * (1 - Math.exp(-dt * 5.2));
+    }
 
     // Portrait-aware ergonomic camera framing:
     // On mobile portrait screens, frame road ahead generously (car sits at ~28% X)
@@ -501,6 +525,9 @@ export class GameRenderer {
 
     ctx.save();
     ctx.translate(anchorX + shakeX, anchorY + shakeY);
+    if (Math.abs(this.cameraBankRad) > 0.0005) {
+      ctx.rotate(this.cameraBankRad);
+    }
     ctx.scale(zoom, zoom);
     ctx.translate(-(sim.cameraX + camShiftX), -(sim.cameraY + camShiftY));
 
@@ -808,12 +835,36 @@ export class GameRenderer {
       if (ramp.x + ramp.width < minX || ramp.x - ramp.width > maxX) continue;
       const hw = ramp.width * 0.5;
       const flash = ramp.flashTimer > 0 ? 1 : 0;
+      // Dynamic perspective depth offset into the 2.5D hillside road plane
+      const perspX = Math.max(-10, Math.min(10, (sim.cameraX - ramp.x) * 0.022));
+      const depthY = -12;
 
       ctx.save();
       ctx.translate(ramp.x, ramp.y);
       ctx.rotate(ramp.angle);
 
-      // Sloped steel launch wedge base with crisp ink contour
+      // 3D Extruded Top Launch Deck receding onto the 2.5D highway surface
+      ctx.fillStyle = flash ? '#155E75' : '#1E293B';
+      ctx.strokeStyle = '#070B12';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 5);
+      ctx.lineTo(hw, -10);
+      ctx.lineTo(hw + perspX, -10 + depthY);
+      ctx.lineTo(-hw + perspX, 5 + depthY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Rear-edge neon rail on top deck for true 3D width
+      ctx.strokeStyle = flash ? '#FEF08A' : 'rgba(56, 189, 248, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + perspX + 2, 4 + depthY);
+      ctx.lineTo(hw + perspX - 2, -10 + depthY);
+      ctx.stroke();
+
+      // Front sloped steel launch wedge side wall with crisp ink contour
       ctx.fillStyle = flash ? '#0E7490' : '#0F172A';
       ctx.strokeStyle = '#070B12';
       ctx.lineWidth = 2.2;
@@ -826,7 +877,7 @@ export class GameRenderer {
       ctx.fill();
       ctx.stroke();
 
-      // Top glowing neon speed strip
+      // Front glowing neon speed strip
       ctx.strokeStyle = flash ? '#FEF08A' : '#22D3EE';
       ctx.lineWidth = 3.2;
       ctx.beginPath();
@@ -834,19 +885,19 @@ export class GameRenderer {
       ctx.lineTo(hw - 2, -11);
       ctx.stroke();
 
-      // Animated scrolling turbo chevrons (>>>)
+      // Animated scrolling turbo chevrons (>>>) across the 3D launch deck
       const shift = (time * 3.4) % 1;
       ctx.strokeStyle = flash ? '#FFFFFF' : '#38BDF8';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (let c = 0; c < 3; c++) {
         const u = ((c / 3) + shift) % 1;
-        const cx = -hw * 0.72 + u * (hw * 1.44);
-        const cy = 2 - u * 12;
-        ctx.globalAlpha = 0.4 + Math.sin(u * Math.PI) * 0.6;
+        const cx = -hw * 0.72 + u * (hw * 1.44) + perspX * 0.45;
+        const cy = 2 - u * 12 + depthY * 0.45;
+        ctx.globalAlpha = 0.45 + Math.sin(u * Math.PI) * 0.55;
         ctx.beginPath();
-        ctx.moveTo(cx - 5, cy - 5);
+        ctx.moveTo(cx - 5, cy - 4);
         ctx.lineTo(cx + 2, cy - 1);
         ctx.lineTo(cx - 4, cy + 4);
         ctx.stroke();
@@ -869,12 +920,21 @@ export class GameRenderer {
       if (c.x + c.width < minX || c.x - c.width > maxX) continue;
       const hw = c.width * 0.5;
       const hh = c.height * 0.5;
+      // Dynamic perspective 3D depth offset relative to camera X
+      const dx3d = Math.max(-10, Math.min(10, (sim.cameraX - c.x) * 0.028));
+      const dy3d = -8;
 
       ctx.save();
       ctx.translate(c.x, c.y);
 
+      // Soft ground contact shadow beneath 3D base
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(dx3d * 0.35, hh + 2.5, hw * 1.15, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       if (c.kind === 'barrel') {
-        // Stylized crimson nitro hazard barrel with glowing amber band
+        // Stylized crimson nitro hazard barrel cylinder body
         ctx.fillStyle = '#DC2626';
         ctx.strokeStyle = '#090D14';
         ctx.lineWidth = 2.2;
@@ -883,22 +943,73 @@ export class GameRenderer {
         ctx.fill();
         ctx.stroke();
 
+        // Cylindrical specular vertical highlight strip
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.fillRect(-hw + 3.5, -hh + 3, 4.5, c.height - 6);
+
+        // Flush 3D Top cap ellipse seated cleanly on cylinder rim
+        ctx.fillStyle = '#EF4444';
+        ctx.strokeStyle = '#090D14';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(0, -hh + 1.5, hw * 0.96, 4.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#991B1B';
+        ctx.beginPath();
+        ctx.ellipse(0, -hh + 1.5, hw * 0.62, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
         // Hazard stripe & lightning bolt
         ctx.fillStyle = '#FACC15';
-        ctx.fillRect(-hw + 2, -4, c.width - 4, 8);
+        ctx.fillRect(-hw + 2, -2, c.width - 4, 8);
         ctx.fillStyle = '#090D14';
         ctx.beginPath();
-        ctx.moveTo(2, -4);
-        ctx.lineTo(-3, 0.5);
-        ctx.lineTo(0.5, 0.5);
-        ctx.lineTo(-2, 4);
-        ctx.lineTo(3.5, -0.5);
-        ctx.lineTo(0, -0.5);
+        ctx.moveTo(2, -2);
+        ctx.lineTo(-3, 2.5);
+        ctx.lineTo(0.5, 2.5);
+        ctx.lineTo(-2, 6);
+        ctx.lineTo(3.5, 1.5);
+        ctx.lineTo(0, 1.5);
         ctx.closePath();
         ctx.fill();
       } else {
-        // Hand-inked wooden or golden supply crate with diagonal cross-brace
         const isSupply = c.kind === 'supply';
+        const topCol = isSupply ? '#FBBF24' : '#B45309';
+        const sideCol = isSupply ? '#92400E' : '#5B2608';
+
+        // 3D Top Bevel Face
+        ctx.fillStyle = topCol;
+        ctx.strokeStyle = '#090D14';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-hw, -hh);
+        ctx.lineTo(hw, -hh);
+        ctx.lineTo(hw + dx3d, -hh + dy3d);
+        ctx.lineTo(-hw + dx3d, -hh + dy3d);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 3D Perspective Side Wall (left or right depending on camera position!)
+        ctx.fillStyle = sideCol;
+        ctx.beginPath();
+        if (dx3d >= 0) {
+          ctx.moveTo(hw, -hh);
+          ctx.lineTo(hw + dx3d, -hh + dy3d);
+          ctx.lineTo(hw + dx3d, hh + dy3d);
+          ctx.lineTo(hw, hh);
+        } else {
+          ctx.moveTo(-hw, -hh);
+          ctx.lineTo(-hw + dx3d, -hh + dy3d);
+          ctx.lineTo(-hw + dx3d, hh + dy3d);
+          ctx.lineTo(-hw, hh);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front hand-inked wooden or golden supply crate face
         ctx.fillStyle = isSupply ? '#D97706' : '#92400E';
         ctx.strokeStyle = '#090D14';
         ctx.lineWidth = 2.2;

@@ -32,6 +32,7 @@ export class SoundEngine {
   private lastThrottle = 0;
   private lastRpm = 0;
   private lastBovTime = 0;
+  private lastVehicleType: VehicleId | null = null;
 
   constructor(initialMuted = false, initialVolume = 0.85, initialMusicVolume = 0.45) {
     this.muted = initialMuted;
@@ -301,6 +302,36 @@ export class SoundEngine {
 
     const sm = Math.max(0, Math.min(1, slowMoIntensity));
 
+    // Switch acoustic engine waveform & filter profile when vehicle changes
+    if (this.lastVehicleType !== vehicleType) {
+      this.lastVehicleType = vehicleType;
+      if (vehicleType === 'peak_rocket') {
+        this.engineOsc1.type = 'triangle';
+        this.engineOsc2.type = 'sine';
+        this.engineSubOsc.type = 'sine';
+        this.engineFilter.Q.setTargetAtTime(2.2, now, 0.05);
+        if (this.turboOsc) this.turboOsc.type = 'triangle';
+      } else if (vehicleType === 'monster') {
+        this.engineOsc1.type = 'sawtooth';
+        this.engineOsc2.type = 'square';
+        this.engineSubOsc.type = 'triangle';
+        this.engineFilter.Q.setTargetAtTime(5.2, now, 0.05);
+        if (this.turboOsc) this.turboOsc.type = 'sine';
+      } else if (vehicleType === 'desert_beast') {
+        this.engineOsc1.type = 'sawtooth';
+        this.engineOsc2.type = 'sawtooth';
+        this.engineSubOsc.type = 'triangle';
+        this.engineFilter.Q.setTargetAtTime(4.4, now, 0.05);
+        if (this.turboOsc) this.turboOsc.type = 'sine';
+      } else {
+        this.engineOsc1.type = 'sawtooth';
+        this.engineOsc2.type = 'square';
+        this.engineSubOsc.type = 'triangle';
+        this.engineFilter.Q.setTargetAtTime(3.6, now, 0.05);
+        if (this.turboOsc) this.turboOsc.type = 'sine';
+      }
+    }
+
     // Crisp turbo blow-off valve chirp when lifting off high-RPM throttle
     if (sm < 0.25 && this.lastRpm > 0.65 && this.lastThrottle > 0.5 && throttle < 0.24) {
       this.playTurboBov();
@@ -318,53 +349,76 @@ export class SoundEngine {
     const gearRatio = gear === 1 ? 1.0 : gear === 2 ? 0.86 : gear === 3 ? 0.78 : 0.72;
     const basePitch =
       vehicleType === 'desert_beast'
-        ? 32
+        ? 34
         : vehicleType === 'monster'
-          ? 35
+          ? 31
           : vehicleType === 'peak_rocket'
-            ? 64
+            ? 74
             : vehicleType === 'rally'
-              ? 58
-              : 46;
+              ? 60
+              : 48;
     const pitchSpan =
       vehicleType === 'desert_beast'
-        ? 92
+        ? 98
         : vehicleType === 'monster'
-          ? 76
+          ? 70
           : vehicleType === 'peak_rocket'
-            ? 175
+            ? 205
             : vehicleType === 'rally'
-              ? 148
-              : 112;
+              ? 156
+              : 114;
     const slowPitchScale = 1 - sm * 0.36;
     const freq = (basePitch + Math.max(0, Math.min(1, rpm)) * pitchSpan) * gearRatio * slowPitchScale;
 
-    this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.045);
-    this.engineOsc2.frequency.setTargetAtTime(freq * 0.5, now, 0.045);
-    this.engineSubOsc.frequency.setTargetAtTime(freq * 0.75, now, 0.045);
+    const osc2Ratio =
+      vehicleType === 'peak_rocket'
+        ? 1.5
+        : vehicleType === 'desert_beast'
+          ? 0.67
+          : vehicleType === 'rally'
+            ? 1.25
+            : 0.5;
+    const subRatio =
+      vehicleType === 'monster' ? 0.42 : vehicleType === 'peak_rocket' ? 2.0 : 0.75;
 
+    this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.045);
+    this.engineOsc2.frequency.setTargetAtTime(freq * osc2Ratio, now, 0.045);
+    this.engineSubOsc.frequency.setTargetAtTime(freq * subRatio, now, 0.045);
+
+    const cutoffScale =
+      vehicleType === 'monster'
+        ? 0.78
+        : vehicleType === 'rally'
+          ? 1.26
+          : vehicleType === 'peak_rocket'
+            ? 1.4
+            : 1.0;
     const cutoff =
-      (165 + rpm * 560 + Math.abs(throttle) * 280 + (nitroActive ? 340 : 0)) * (1 - sm * 0.42);
+      (165 + rpm * 560 + Math.abs(throttle) * 280 + (nitroActive ? 340 : 0)) *
+      cutoffScale *
+      (1 - sm * 0.42);
     this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
 
     const targetGain = (0.06 + Math.abs(throttle) * 0.08 + rpm * 0.048) * (1 - sm * 0.26);
     this.engineGain.gain.setTargetAtTime(targetGain, now, 0.05);
 
     if (this.turboOsc && this.turboGain) {
-      const turboLoad = Math.max(0, (rpm - 0.52) * 1.9) * Math.max(0, throttle);
+      const turboLoad = Math.max(0, (rpm - (vehicleType === 'peak_rocket' ? 0.22 : 0.52)) * 1.9) * Math.max(0, throttle);
+      const turboBase = vehicleType === 'peak_rocket' ? 1420 : 980;
+      const turboSpan = vehicleType === 'peak_rocket' ? 2150 : 1650;
       this.turboOsc.frequency.setTargetAtTime(
-        (980 + rpm * 1650 + (nitroActive ? 520 : 0)) * slowPitchScale,
+        (turboBase + rpm * turboSpan + (nitroActive ? 560 : 0)) * slowPitchScale,
         now,
         0.06
       );
       const turboBoost =
         vehicleType === 'peak_rocket'
-          ? 0.042
+          ? 0.052
           : vehicleType === 'rally' || vehicleType === 'desert_beast'
-            ? 0.032
+            ? 0.036
             : 0.018;
       this.turboGain.gain.setTargetAtTime(
-        (turboBoost * turboLoad + (nitroActive ? 0.028 : 0)) * (1 - sm * 0.4),
+        (turboBoost * turboLoad + (nitroActive ? 0.03 : 0)) * (1 - sm * 0.4),
         now,
         0.06
       );

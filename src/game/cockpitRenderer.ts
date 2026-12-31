@@ -1664,6 +1664,89 @@ export class CockpitRenderer {
       });
     }
 
+    // 4d. 3D Holographic Ghost Racer racing ahead on the 3D Cockpit highway!
+    const ghostPose = sim.getGhostPose();
+    if (ghostPose) {
+      const dz = ghostPose.x - carX;
+      if (dz >= minDist && dz <= maxDist * 1.05) {
+        const proj = projectForwardSample(dz, ghostPose.y - eyeWorldY, 0, focalLength, width, horizonY);
+        if (proj.visible) {
+          items.push({
+            dz,
+            draw: () => {
+              const wCar = Math.max(20, 92 * proj.scale);
+              const hCar = Math.max(12, 46 * proj.scale);
+              const gx = centerX;
+              const gy = proj.screenY;
+              const pulse = 0.45 + 0.14 * Math.sin(time * 7);
+
+              ctx.save();
+              ctx.translate(gx, gy);
+
+              // Holographic ground ring shadow
+              ctx.fillStyle = `rgba(34, 211, 238, ${(0.28 * pulse).toFixed(2)})`;
+              ctx.beginPath();
+              ctx.ellipse(0, 2, wCar * 0.62, hCar * 0.18, 0, 0, Math.PI * 2);
+              ctx.fill();
+
+              // Rear-view 3D translucent car body + twin wheels + cabin canopy
+              ctx.fillStyle = `rgba(56, 189, 248, ${(0.34 * pulse).toFixed(2)})`;
+              ctx.strokeStyle = `rgba(125, 211, 252, ${(0.88 * pulse).toFixed(2)})`;
+              ctx.lineWidth = Math.max(1.2, 2.2 * proj.scale);
+
+              // Left & right rear tires
+              const tw = wCar * 0.22;
+              const th = hCar * 0.42;
+              ctx.fillRect(-wCar * 0.5, -th, tw, th);
+              ctx.strokeRect(-wCar * 0.5, -th, tw, th);
+              ctx.fillRect(wCar * 0.5 - tw, -th, tw, th);
+              ctx.strokeRect(wCar * 0.5 - tw, -th, tw, th);
+
+              // Lower rear chassis
+              ctx.beginPath();
+              ctx.roundRect(-wCar * 0.46, -hCar * 0.68, wCar * 0.92, hCar * 0.44, 4 * proj.scale);
+              ctx.fill();
+              ctx.stroke();
+
+              // Upper tapered cabin
+              ctx.beginPath();
+              ctx.moveTo(-wCar * 0.34, -hCar * 0.68);
+              ctx.lineTo(-wCar * 0.24, -hCar * 1.06);
+              ctx.lineTo(wCar * 0.24, -hCar * 1.06);
+              ctx.lineTo(wCar * 0.34, -hCar * 0.68);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+
+              // Glowing cyan hologram tail lamps
+              ctx.fillStyle = '#E0F2FE';
+              ctx.fillRect(-wCar * 0.38, -hCar * 0.54, wCar * 0.16, hCar * 0.12);
+              ctx.fillRect(wCar * 0.22, -hCar * 0.54, wCar * 0.16, hCar * 0.12);
+
+              // Crisp Arabic tag above 3D ghost when reasonably close
+              if (proj.scale > 0.28) {
+                ctx.fillStyle = 'rgba(8, 24, 38, 0.72)';
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+                ctx.lineWidth = 1;
+                const tagW = Math.max(46, 72 * proj.scale);
+                const tagH = Math.max(13, 18 * proj.scale);
+                ctx.beginPath();
+                ctx.roundRect(-tagW * 0.5, -hCar * 1.25 - tagH, tagW, tagH, 4);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#BAE6FD';
+                ctx.font = `900 ${Math.max(8, Math.round(11 * proj.scale))}px Cairo, sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('شبحك', 0, -hCar * 1.25 - tagH * 0.5);
+              }
+              ctx.restore();
+            },
+          });
+        }
+      }
+    }
+
     // 5. Glowing Emissive Time-Attack Checkpoint Gates
     for (let i = 0; i < sim.terrain.checkpoints.length; i++) {
       const cp = sim.terrain.checkpoints[i];

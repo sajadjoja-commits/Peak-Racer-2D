@@ -100,7 +100,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
         <div className="flex items-start justify-between gap-2">
           {/* Top-Left Ultra-Slim Translucent Telemetry (replaces bulky dark box) */}
           <div className="flex flex-col items-start gap-1">
-            {/* Row 1: Single sleek translucent bar with Fuel + Distance + Coins + Gems */}
+            {/* Row 1: Single sleek translucent bar with Fuel + Distance */}
             <div className="hud-glass flex items-center gap-2 rounded-xl border border-white/15 px-2 py-1 sm:gap-2.5 sm:px-2.5 sm:py-1.5 lg:gap-3 lg:px-3.5">
               {/* Compact Fuel Icon + Slim Bar */}
               <div className="flex items-center gap-1.5">
@@ -159,37 +159,6 @@ export const GameHud: React.FC<GameHudProps> = React.memo(
                     /{hud.stageLength}m
                   </span>
                 )}
-              </div>
-
-              <span className="h-5 w-px bg-white/15" aria-hidden="true" />
-
-              {/* Coins & Gems Compact Pills */}
-              <div className="flex items-center gap-1.5">
-                <div className="flex items-center gap-1">
-                  <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10.2" fill="#B45309" stroke="#18181B" strokeWidth="1.5" />
-                    <circle cx="12" cy="12" r="7.8" fill="#FACC15" />
-                  </svg>
-                  <span
-                    className="font-mono-num text-[11px] font-extrabold text-amber-300 sm:text-xs lg:text-sm"
-                    data-testid="hud-coins"
-                  >
-                    {hud.totalCoins.toLocaleString()}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-0.5">
-                  <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true">
-                    <polygon points="12,2 21,9.5 12,22 3,9.5" fill="#06B6D4" />
-                    <polygon points="12,2 17,9.5 12,22 7,9.5" fill="#67E8F9" opacity="0.9" />
-                  </svg>
-                  <span
-                    className="font-mono-num text-[11px] font-extrabold text-cyan-300 sm:text-xs lg:text-sm"
-                    data-testid="hud-gems"
-                  >
-                    {hud.totalGems}
-                  </span>
-                </div>
               </div>
             </div>
 

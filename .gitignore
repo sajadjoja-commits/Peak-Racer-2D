@@ -9,4 +9,8 @@ coverage/
 *.jks
 *.keystore
 android/keystore.properties
+godot-native/.godot/
+godot-native/android/build/
+godot-native/export_presets.local.cfg
+
 

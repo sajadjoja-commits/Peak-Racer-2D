@@ -1,0 +1,43 @@
+; Engine configuration file.
+; Peak Racer 3D — Godot 4.3 Native Edition
+
+config_version=5
+
+[application]
+
+config/name="قمة السرعة 3D"
+config/description="Peak Racer 3D — Native Godot 4 Arcade Hill-Climb & Extreme Hazards Racing"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+config/icon="res://assets/icon.png"
+
+[autoload]
+
+GameData="*res://scripts/game_data.gd"
+AudioMgr="*res://scripts/audio_manager.gd"
+NativeBridge="*res://scripts/native_bridge.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
+
+[gui]
+
+theme/custom_font="res://assets/fonts/Cairo.ttf"
+theme/default_font_multichannel_signed_distance_field=true
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=1
+environment/defaults/default_clear_color=Color(0.05, 0.08, 0.14, 1)

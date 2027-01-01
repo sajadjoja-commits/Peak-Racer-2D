@@ -1,0 +1,1451 @@
+extends Node3D
+
+enum Phase { TITLE, GARAGE, STAGES, SHOP, REWARDS, SETTINGS, PLAYING, PAUSED, GAMEOVER }
+
+var phase: Phase = Phase.TITLE
+var terrain: TerrainWorld
+var sim: VehicleController
+var world_env: WorldEnvironment
+var sun_light: DirectionalLight3D
+var fill_light: DirectionalLight3D
+var cam: Camera3D
+
+# 3D Vehicle assemblies
+var player_veh: Dictionary = {}
+var rival_veh: Dictionary = {}
+var turntable_node: Node3D
+var _garage_yaw := 0.62
+var _garage_pitch := 0.24
+var _garage_dragging := false
+var _garage_last_ptr := Vector2.ZERO
+var _garage_tab := "upgrades"
+
+# Multi-touch & keyboard inputs
+var in_gas := false
+var in_brake := false
+var in_nitro := false
+var _touch_gas := false
+var _touch_brake := false
+var _touch_nitro := false
+
+# Camera & effects state
+var camera_mode := 0 # 0=Side 2.5D, 1=Chase 3D, 2=Cockpit 3D
+var _cam_shake := 0.0
+var _elapsed := 0.0
+var _end_delay := 0.0
+var _last_back_ms := 0
+var _victory_doubled := false
+var _last_run_result: Dictionary = {}
+
+# Lightweight pooled 3D particles (dust, nitro sparks, water splashes, ambient weather)
+var _fx_pool: Array[Dictionary] = []
+var _weather_nodes: Array[Dictionary] = []
+var _mat_fx_dust: StandardMaterial3D
+var _mat_fx_nitro: StandardMaterial3D
+var _mat_fx_water: StandardMaterial3D
+
+# UI CanvasLayer & Panels
+var ui_layer: CanvasLayer
+var title_panel: Control
+var garage_panel: Control
+var modal_overlay: Control
+var hud_panel: Control
+var toast_label: Label
+var _toast_timer := 0.0
+
+# Live HUD references
+var hud_fuel_bar: ProgressBar
+var hud_fuel_lbl: Label
+var hud_dist_lbl: Label
+var hud_coins_lbl: Label
+var hud_stage_bar: ProgressBar
+var hud_stage_lbl: Label
+var hud_rival_lbl: Label
+var hud_combo_lbl: Label
+var hud_hazard_lbl: Label
+var hud_stunt_box: PanelContainer
+var hud_stunt_title: Label
+var hud_stunt_sub: Label
+var hud_speed_lbl: Label
+var hud_nitro_bar: ProgressBar
+var hud_cam_btn: Button
+var hud_mute_btn: Button
+var hud_time_lbl: Label
+var hud_perk_lbl: Label
+var _hud_accum := 0.0
+
+func _ready() -> void:
+	randomize()
+	camera_mode = int(GameData.save.get("settings", {}).get("camera_mode", 0))
+	_setup_3d_world()
+	_setup_ui()
+	_rebuild_scene_for_selection()
+	_set_phase(Phase.TITLE)
+
+	# Optional automated Linux headless visual verification pass
+	if "--capture" in OS.get_cmdline_user_args():
+		_run_visual_capture_suite()
+
+func _setup_3d_world() -> void:
+	world_env = WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	sky.sky_material = ProceduralSkyMaterial.new()
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.65
+	env.fog_enabled = true
+	env.fog_density = 0.0085
+	world_env.environment = env
+	add_child(world_env)
+
+	sun_light = DirectionalLight3D.new()
+	sun_light.shadow_enabled = true
+	sun_light.directional_shadow_max_distance = 75.0
+	add_child(sun_light)
+
+	fill_light = DirectionalLight3D.new()
+	fill_light.light_energy = 0.35
+	fill_light.rotation_degrees = Vector3(-25, 145, 0)
+	add_child(fill_light)
+
+	cam = Camera3D.new()
+	cam.fov = 52.0
+	cam.far = 360.0
+	add_child(cam)
+	cam.make_current()
+
+	terrain = TerrainWorld.new()
+	add_child(terrain)
+
+	sim = VehicleController.new()
+
+	# Glowing 3D Garage Turntable Pedestal (sleek dark metallic top + thin glowing outer neon rim!)
+	turntable_node = Node3D.new()
+	var ring := MeshInstance3D.new()
+	var rm := CylinderMesh.new()
+	rm.top_radius = 3.22; rm.bottom_radius = 3.28; rm.height = 0.22; rm.radial_segments = 42
+	ring.mesh = rm
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(0.18, 0.80, 1.0)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.14, 0.76, 1.0)
+	ring_mat.emission_energy_multiplier = 1.8
+	ring.material_override = ring_mat
+	turntable_node.add_child(ring)
+
+	var disc := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 3.04; cm.bottom_radius = 3.08; cm.height = 0.26; cm.radial_segments = 42
+	disc.mesh = cm
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.albedo_color = Color(0.05, 0.09, 0.16)
+	disc_mat.metallic = 0.82
+	disc_mat.roughness = 0.24
+	disc.material_override = disc_mat
+	disc.position.y = 0.02
+	turntable_node.add_child(disc)
+	turntable_node.visible = false
+	add_child(turntable_node)
+
+	# Pooled 3D particle materials & instances (fast zero-GC on mobile!)
+	_mat_fx_dust = StandardMaterial3D.new()
+	_mat_fx_dust.albedo_color = Color(0.86, 0.78, 0.64, 0.75)
+	_mat_fx_dust.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_fx_nitro = StandardMaterial3D.new()
+	_mat_fx_nitro.albedo_color = Color(0.32, 0.88, 1.0)
+	_mat_fx_nitro.emission_enabled = true
+	_mat_fx_nitro.emission = Color(0.25, 0.84, 1.0)
+	_mat_fx_nitro.emission_energy_multiplier = 3.0
+	_mat_fx_water = StandardMaterial3D.new()
+	_mat_fx_water.albedo_color = Color(0.55, 0.90, 1.0, 0.85)
+	_mat_fx_water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	var fx_mesh := BoxMesh.new()
+	fx_mesh.size = Vector3(0.22, 0.22, 0.22)
+	for _i in range(36):
+		var mi := MeshInstance3D.new()
+		mi.mesh = fx_mesh
+		mi.visible = false
+		add_child(mi)
+		_fx_pool.append({"node": mi, "vel": Vector3.ZERO, "life": 0.0, "max_life": 0.5})
+
+	# Ambient 3D weather particles (snow / sakura / embers / rain / pollen)
+	var w_mesh := BoxMesh.new()
+	w_mesh.size = Vector3(0.14, 0.14, 0.14)
+	for _i in range(28):
+		var wi := MeshInstance3D.new()
+		wi.mesh = w_mesh
+		add_child(wi)
+		_weather_nodes.append({"node": wi, "off": Vector3(randf_range(-16, 20), randf_range(0, 12), randf_range(-6, 5)), "ph": randf() * TAU})
+
+func _apply_biome_atmosphere(biome_id: String) -> void:
+	var b: Dictionary = GameData.BIOMES[biome_id]
+	var env := world_env.environment
+	var sky_mat := env.sky.sky_material as ProceduralSkyMaterial
+	sky_mat.sky_top_color = b["sky_top"]
+	sky_mat.sky_horizon_color = b["sky_horizon"]
+	sky_mat.ground_horizon_color = b["sky_horizon"]
+	sky_mat.ground_bottom_color = b["dirt_color"]
+	env.fog_light_color = b["fog_color"]
+
+	var q := int(GameData.save.get("settings", {}).get("quality", 2))
+	sun_light.light_color = b["sun_color"]
+	sun_light.light_energy = float(b["sun_energy"])
+	sun_light.rotation_degrees = Vector3(float(b["sun_pitch"]), -35.0, 0.0)
+	sun_light.shadow_enabled = (q >= 1)
+
+	# Tint ambient 3D weather particles for biome
+	var w_type: String = b["weather"]
+	var w_mat := StandardMaterial3D.new()
+	match w_type:
+		"sakura":
+			w_mat.albedo_color = Color(1.0, 0.68, 0.84)
+			w_mat.emission_enabled = true; w_mat.emission = Color(1.0, 0.55, 0.78); w_mat.emission_energy_multiplier = 1.1
+		"embers":
+			w_mat.albedo_color = Color(1.0, 0.52, 0.14)
+			w_mat.emission_enabled = true; w_mat.emission = Color(1.0, 0.42, 0.06); w_mat.emission_energy_multiplier = 2.6
+		"snow":
+			w_mat.albedo_color = Color(0.95, 0.98, 1.0)
+		"rain":
+			w_mat.albedo_color = Color(0.62, 0.86, 1.0)
+		_:
+			w_mat.albedo_color = Color(1.0, 0.92, 0.66)
+	for wn in _weather_nodes:
+		(wn["node"] as MeshInstance3D).material_override = w_mat
+		(wn["node"] as MeshInstance3D).visible = (q >= 1)
+
+func _rebuild_scene_for_selection() -> void:
+	var b_id: String = GameData.save["selected_biome"]
+	var v_id: String = GameData.save["selected_vehicle"]
+	var mode: String = GameData.save["selected_mode"]
+	var skin_id: String = GameData.save["equipped_skins"].get(v_id, "stock")
+	var gadget_id: String = GameData.save["equipped_gadget"]
+
+	_apply_biome_atmosphere(b_id)
+	terrain.setup(b_id, mode)
+	sim.reset(v_id, b_id, mode, terrain)
+
+	if player_veh.has("root") and is_instance_valid(player_veh["root"]):
+		(player_veh["root"] as Node3D).queue_free()
+	player_veh = VehicleBuilder.build_vehicle_3d(v_id, skin_id, gadget_id, false)
+	add_child(player_veh["root"])
+
+	if rival_veh.has("root") and is_instance_valid(rival_veh["root"]):
+		(rival_veh["root"] as Node3D).queue_free()
+	var rival_id := "cyber_gt" if v_id != "cyber_gt" else "rally"
+	rival_veh = VehicleBuilder.build_vehicle_3d(rival_id, "crimson", "nitro", true)
+	add_child(rival_veh["root"])
+	(rival_veh["root"] as Node3D).visible = sim.rival_active
+
+	_sync_3d_vehicles(0.0)
+
+func _sync_3d_vehicles(dt: float) -> void:
+	if not player_veh.has("root"):
+		return
+	var pr := player_veh["root"] as Node3D
+	var wr := float(player_veh["wheel_r"])
+	pr.position = Vector3(sim.pos.x, sim.pos.y - wr, 0.0)
+	pr.rotation = Vector3(0.0, 0.0, sim.angle)
+
+	var bp := player_veh["body_pivot"] as Node3D
+	bp.scale = Vector3(1.0 + (1.0 - sim.squash_y) * 0.35, sim.squash_y, 1.0)
+	var idle_bob := sin(_elapsed * 6.0) * 0.03 if phase != Phase.PLAYING else 0.0
+	bp.position.y = float(player_veh["base_body_y"]) + idle_bob
+
+	# Spin all 4 (or 6 for Titan 6x6!) real 3D wheels
+	var spin_dir := -sim.wheel_spin if phase == Phase.PLAYING else -_elapsed * 2.2
+	for w in player_veh["wheels"]:
+		(w as Node3D).rotation.z = spin_dir
+
+	# Glowing Nitro flame cone
+	var nf := player_veh["nitro_flame"] as Node3D
+	nf.visible = sim.nitro_active and phase == Phase.PLAYING
+	if nf.visible:
+		var pulse := 0.85 + sin(_elapsed * 42.0) * 0.25
+		nf.scale = Vector3(pulse, 0.9 + pulse * 0.15, 0.9 + pulse * 0.15)
+
+	# Flowing 3D anime scarf animation
+	var scarf_arr: Array = player_veh["scarf_nodes"]
+	for i in range(scarf_arr.size()):
+		var sn := scarf_arr[i] as Node3D
+		sn.rotation.z = sin(_elapsed * 14.0 - float(i) * 0.85) * (0.14 + clampf(sim.speed_kmh / 160.0, 0.0, 0.25))
+
+	# AI Rival 3D car in parallel background lane (z = -2.1)
+	if rival_veh.has("root"):
+		var rr := rival_veh["root"] as Node3D
+		rr.visible = sim.rival_active and phase == Phase.PLAYING
+		if rr.visible:
+			rr.position = Vector3(sim.rival_x, sim.rival_y, -2.15)
+			rr.rotation = Vector3(0.0, 0.0, sim.rival_angle)
+			for rw in rival_veh["wheels"]:
+				(rw as Node3D).rotation.z -= sim.rival_vx * dt * 1.6
+
+func _spawn_fx(world_pos: Vector3, vel: Vector3, mat: Material, life := 0.45) -> void:
+	for p in _fx_pool:
+		if float(p["life"]) <= 0.0:
+			var mi := p["node"] as MeshInstance3D
+			mi.position = world_pos
+			mi.material_override = mat
+			mi.scale = Vector3.ONE
+			mi.visible = true
+			p["vel"] = vel
+			p["life"] = life
+			p["max_life"] = life
+			return
+
+func _update_fx_and_weather(dt: float) -> void:
+	for p in _fx_pool:
+		if float(p["life"]) > 0.0:
+			p["life"] -= dt
+			var mi := p["node"] as MeshInstance3D
+			if float(p["life"]) <= 0.0:
+				mi.visible = false
+			else:
+				var v: Vector3 = p["vel"]
+				v.y -= 9.5 * dt
+				p["vel"] = v
+				mi.position += v * dt
+				var sc := clampf(float(p["life"]) / float(p["max_life"]), 0.1, 1.0)
+				mi.scale = Vector3.ONE * sc
+
+	# Ambient biome 3D weather around camera
+	var w_type: String = GameData.BIOMES[GameData.save["selected_biome"]]["weather"]
+	for wn in _weather_nodes:
+		var mi := wn["node"] as MeshInstance3D
+		if not mi.visible:
+			continue
+		var off: Vector3 = wn["off"]
+		if w_type == "embers":
+			off.y += 2.8 * dt
+			off.x += sin(_elapsed * 3.0 + float(wn["ph"])) * 1.4 * dt
+			if off.y > 12.0: off.y = -1.0
+		elif w_type == "rain":
+			off.y -= 14.0 * dt
+			off.x -= 3.5 * dt
+			if off.y < -2.0: off.y = 12.0; off.x = randf_range(-12, 22)
+		else:
+			off.y -= 1.6 * dt
+			off.x -= (1.5 + sin(_elapsed * 2.0 + float(wn["ph"]))) * dt
+			if off.y < -2.0: off.y = 12.0
+			if off.x < -16.0: off.x = 20.0
+		wn["off"] = off
+		mi.position = Vector3(sim.pos.x + off.x, sim.pos.y + off.y, off.z)
+		mi.rotation.y += dt * 3.2
+
+func _process(dt: float) -> void:
+	_elapsed += dt
+	if _toast_timer > 0.0:
+		_toast_timer -= dt
+		if _toast_timer <= 0.0 and toast_label:
+			toast_label.visible = false
+
+	var gas := in_gas or _touch_gas
+	var brake := in_brake or _touch_brake
+	var nitro := in_nitro or _touch_nitro
+
+	if phase == Phase.PLAYING:
+		terrain.ensure_generated(sim.pos.x + 115.0)
+		var ev := sim.step(dt, gas, brake, nitro, terrain, GameData.save["selected_mode"])
+		terrain.update_world(dt * sim.current_time_scale, _elapsed, sim.pos.x)
+		AudioMgr.set_engine_state(sim.rpm, not sim.crashed and not sim.victory and sim.fuel > 0.0, sim.nitro_active, sim.slow_mo_intensity)
+		AudioMgr.set_music_active(true)
+
+		if ev["impact"] or ev["boost"]:
+			_cam_shake = maxf(_cam_shake, 0.35)
+		if ev["crash"]:
+			_cam_shake = 0.65
+			_end_delay = 1.05
+		if ev["victory"]:
+			_end_delay = 1.15
+		if ev["game_over"]:
+			_finish_run()
+
+		if (sim.crashed or sim.victory) and _end_delay > 0.0:
+			_end_delay -= dt
+			if _end_delay <= 0.0:
+				_finish_run()
+
+		# Emit live 3D tire dust / nitro sparks / river splashes
+		if not sim.airborne and absf(sim.vel.x) > 4.0 and randf() < 0.45:
+			_spawn_fx(Vector3(sim.pos.x - 1.1, sim.pos.y - 0.5, randf_range(-0.6, 0.6)), Vector3(-sim.vel.x * 0.25, randf_range(1.2, 2.8), randf_range(-0.6, 0.6)), _mat_fx_dust, 0.42)
+		if sim.nitro_active:
+			_spawn_fx(Vector3(sim.pos.x - 1.8, sim.pos.y + 0.1, randf_range(-0.2, 0.2)), Vector3(-12.0, randf_range(-0.5, 1.4), randf_range(-0.5, 0.5)), _mat_fx_nitro, 0.28)
+		if sim.hazard_alert == "عبور نهر جارٍ!" and randf() < 0.65:
+			_spawn_fx(Vector3(sim.pos.x, sim.pos.y - 0.3, randf_range(-0.8, 0.8)), Vector3(-sim.vel.x * 0.2, randf_range(2.8, 5.2), randf_range(-1.2, 1.2)), _mat_fx_water, 0.45)
+
+		_sync_3d_vehicles(dt)
+		_update_fx_and_weather(dt)
+		_update_race_camera(dt)
+
+		_hud_accum += dt
+		if _hud_accum >= 0.05:
+			_hud_accum = 0.0
+			_update_hud()
+	elif phase == Phase.GARAGE:
+		AudioMgr.set_engine_state(0.14, false, false, 0.0)
+		AudioMgr.set_music_active(false)
+		for wn in _weather_nodes:
+			(wn["node"] as MeshInstance3D).visible = false
+		turntable_node.visible = true
+		turntable_node.position = Vector3(sim.pos.x, sim.pos.y - float(player_veh.get("wheel_r", 0.6)) - 0.14, 0.0)
+		turntable_node.rotation.y = _elapsed * 0.6
+		if not _garage_dragging:
+			_garage_yaw += dt * 0.42
+		_sync_3d_vehicles(dt)
+		_update_garage_camera(dt)
+	else:
+		AudioMgr.set_engine_state(0.14, false, false, 0.0)
+		AudioMgr.set_music_active(false)
+		turntable_node.visible = false
+		_sync_3d_vehicles(dt)
+		_update_fx_and_weather(dt)
+		# Heroic scenic Title Camera framing the real 3D car + biome skyline!
+		var target_pos := Vector3(sim.pos.x + 2.8 + sin(_elapsed * 0.45) * 0.8, sim.pos.y + 3.2, 10.5)
+		cam.position = cam.position.lerp(target_pos, clampf(dt * 4.0, 0.0, 1.0))
+		cam.look_at(Vector3(sim.pos.x + 3.5, sim.pos.y + 1.2, -2.0), Vector3.UP)
+
+func _update_garage_camera(dt: float) -> void:
+	# Orbit camera around the real 3D car shifted slightly to right viewport half so left cards never cover it!
+	var center := Vector3(sim.pos.x, sim.pos.y + 0.35, 0.0)
+	var dist := 6.2
+	var cx := cos(_garage_pitch) * sin(_garage_yaw) * dist
+	var cy := sin(_garage_pitch) * dist + 0.85
+	var cz := cos(_garage_pitch) * cos(_garage_yaw) * dist
+	var desired := center + Vector3(cx, cy, cz)
+	cam.position = cam.position.lerp(desired, clampf(dt * 9.0, 0.0, 1.0))
+	# Look slightly left of car so car frames cleanly on the right side of the showroom!
+	var right_dir := cam.global_transform.basis.x
+	cam.look_at(center - right_dir * 1.15, Vector3.UP)
+
+func _update_race_camera(dt: float) -> void:
+	_cam_shake = maxf(0.0, _cam_shake - dt * 1.6)
+	var shake_v := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _cam_shake * 0.35
+
+	if camera_mode == 0:
+		# Heroic 2.5D Side Action Camera with smart airborne landing sightline + flip slow-mo zoom!
+		var ground_y := terrain.get_surface_y(sim.pos.x)
+		var air_alt := maxf(0.0, sim.pos.y - ground_y - 1.5)
+		var speed_pull := clampf(sim.speed_kmh / 180.0, 0.0, 1.0) * 2.6
+		var air_pull := clampf(air_alt / 8.0, 0.0, 1.0) * 3.4
+		var slow_zoom := sim.slow_mo_intensity * 2.6
+		var z_dist := 12.8 + speed_pull + air_pull - slow_zoom
+		var look_ahead := 4.0 + clampf(sim.vel.x * 0.16, 0.0, 4.5)
+		var desired := Vector3(sim.pos.x + look_ahead, sim.pos.y + 2.4 + air_alt * 0.15, z_dist) + shake_v
+		cam.position = cam.position.lerp(desired, clampf(dt * 7.5, 0.0, 1.0))
+		cam.look_at(Vector3(sim.pos.x + look_ahead * 0.85, sim.pos.y + 0.6, 0.0), Vector3.UP)
+	elif camera_mode == 1:
+		# Dynamic 3D Chase Camera behind & above car looking down the 3D mountain highway!
+		var desired := Vector3(sim.pos.x - 6.8, sim.pos.y + 3.6, 3.6) + shake_v
+		cam.position = cam.position.lerp(desired, clampf(dt * 8.0, 0.0, 1.0))
+		cam.look_at(Vector3(sim.pos.x + 12.0, sim.pos.y + 0.8, 0.0), Vector3.UP)
+	else:
+		# First-Person 3D Cockpit Hood Camera looking straight down the real 3D track!
+		var hood := Vector3(sim.pos.x + cos(sim.angle) * 0.65, sim.pos.y + sin(sim.angle) * 0.65 + 1.08, 0.0)
+		cam.position = hood + shake_v * 0.25
+		var fwd := Vector3(cos(sim.angle), sin(sim.angle) - 0.06, 0.0)
+		cam.look_at(hood + fwd * 14.0, Vector3.UP)
+
+func _finish_run() -> void:
+	if phase == Phase.GAMEOVER:
+		return
+	AudioMgr.set_engine_state(0.14, false, false, 0.0)
+	AudioMgr.set_music_active(false)
+	_touch_gas = false; _touch_brake = false; _touch_nitro = false
+	_victory_doubled = false
+	_last_run_result = GameData.record_run_progress(
+		sim.distance_m, sim.total_flips, sim.run_coins,
+		GameData.save["selected_biome"], sim.victory
+	)
+	_set_phase(Phase.GAMEOVER)
+
+func _unhandled_input(event: InputEvent) -> void:
+	# Keyboard controls (Desktop / Gamepad / Testing)
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if k.keycode == KEY_RIGHT or k.keycode == KEY_D:
+			in_gas = k.pressed
+		elif k.keycode == KEY_LEFT or k.keycode == KEY_A:
+			in_brake = k.pressed
+		elif k.keycode == KEY_SPACE:
+			in_nitro = k.pressed
+		elif k.pressed and not k.echo:
+			if k.keycode == KEY_C and phase == Phase.PLAYING:
+				_cycle_camera()
+			elif k.keycode == KEY_ESCAPE:
+				_handle_back_action()
+
+	# Interactive 360° 3D Garage Turntable Drag (right side of viewport!)
+	if phase == Phase.GARAGE:
+		var vp_w := get_viewport().get_visible_rect().size.x
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed and mb.position.x > vp_w * 0.48:
+					_garage_dragging = true
+					_garage_last_ptr = mb.position
+				elif not mb.pressed:
+					_garage_dragging = false
+		elif event is InputEventMouseMotion and _garage_dragging:
+			var mm := event as InputEventMouseMotion
+			var d := mm.position - _garage_last_ptr
+			_garage_last_ptr = mm.position
+			_garage_yaw -= d.x * 0.012
+			_garage_pitch = clampf(_garage_pitch + d.y * 0.007, 0.04, 0.68)
+		elif event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if st.pressed and st.position.x > vp_w * 0.48:
+				_garage_dragging = true
+				_garage_last_ptr = st.position
+			elif not st.pressed:
+				_garage_dragging = false
+		elif event is InputEventScreenDrag and _garage_dragging:
+			var sd := event as InputEventScreenDrag
+			_garage_yaw -= sd.relative.x * 0.012
+			_garage_pitch = clampf(_garage_pitch + sd.relative.y * 0.007, 0.04, 0.68)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_handle_back_action()
+	elif what == NOTIFICATION_APPLICATION_PAUSED:
+		if phase == Phase.PLAYING:
+			_set_phase(Phase.PAUSED)
+
+func _handle_back_action() -> void:
+	if phase in [Phase.GARAGE, Phase.STAGES, Phase.SHOP, Phase.REWARDS, Phase.SETTINGS]:
+		_set_phase(Phase.TITLE)
+	elif phase == Phase.PLAYING:
+		_set_phase(Phase.PAUSED)
+	elif phase in [Phase.PAUSED, Phase.GAMEOVER]:
+		NativeBridge.maybe_show_interstitial_on_exit()
+		_rebuild_scene_for_selection()
+		_set_phase(Phase.TITLE)
+	elif phase == Phase.TITLE:
+		var now := Time.get_ticks_msec()
+		if now - _last_back_ms < 2000:
+			get_tree().quit()
+		else:
+			_last_back_ms = now
+			show_toast("اضغط رجوع مرة أخرى للخروج")
+
+func show_toast(msg: String) -> void:
+	if toast_label:
+		toast_label.text = msg
+		toast_label.visible = true
+		_toast_timer = 2.6
+
+# ==============================================================================
+# NATIVE ARABIC RTL UI BUILDER
+# ==============================================================================
+func _setup_ui() -> void:
+	ui_layer = CanvasLayer.new()
+	add_child(ui_layer)
+
+	title_panel = Control.new()
+	title_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(title_panel)
+
+	garage_panel = Control.new()
+	garage_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	garage_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(garage_panel)
+
+	modal_overlay = Control.new()
+	modal_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(modal_overlay)
+
+	hud_panel = Control.new()
+	hud_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(hud_panel)
+	_build_hud_ui()
+
+	# Floating Arabic Toast Banner
+	toast_label = UiTheme.make_label("", 18, Color(0.92, 1.0, 0.94), HORIZONTAL_ALIGNMENT_CENTER)
+	toast_label.add_theme_stylebox_override("normal", UiTheme.panel_box(Color(0.05, 0.14, 0.12, 0.94), Color(0.18, 0.86, 0.56, 0.85), 18, 2, 12))
+	toast_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	toast_label.offset_top = 18
+	toast_label.offset_left = -260
+	toast_label.offset_right = 260
+	toast_label.visible = false
+	ui_layer.add_child(toast_label)
+
+func _set_phase(next: Phase) -> void:
+	phase = next
+	title_panel.visible = (phase == Phase.TITLE)
+	garage_panel.visible = (phase == Phase.GARAGE)
+	hud_panel.visible = (phase == Phase.PLAYING)
+	modal_overlay.visible = (phase in [Phase.STAGES, Phase.SHOP, Phase.REWARDS, Phase.SETTINGS, Phase.PAUSED, Phase.GAMEOVER])
+
+	match phase:
+		Phase.TITLE:
+			_build_title_ui()
+		Phase.GARAGE:
+			_build_garage_ui()
+		Phase.STAGES:
+			_build_stages_modal()
+		Phase.SHOP:
+			_build_shop_modal()
+		Phase.REWARDS:
+			_build_rewards_modal()
+		Phase.SETTINGS:
+			_build_settings_modal()
+		Phase.PAUSED:
+			_build_pause_modal()
+		Phase.GAMEOVER:
+			_build_gameover_modal()
+		Phase.PLAYING:
+			_update_hud()
+
+func _clear_ctrl(c: Control) -> void:
+	for ch in c.get_children():
+		ch.queue_free()
+
+func _start_race() -> void:
+	AudioMgr.play_click()
+	_rebuild_scene_for_selection()
+	_set_phase(Phase.PLAYING)
+
+func _cycle_camera() -> void:
+	AudioMgr.play_click()
+	camera_mode = (camera_mode + 1) % 3
+	GameData.save["settings"]["camera_mode"] = camera_mode
+	GameData.persist()
+	_update_hud()
+
+# --- 1. TITLE SCREEN OVERLAY ---
+func _build_title_ui() -> void:
+	_clear_ctrl(title_panel)
+	var b: Dictionary = GameData.BIOMES[GameData.save["selected_biome"]]
+	var v: Dictionary = GameData.VEHICLES[GameData.save["selected_vehicle"]]
+
+	# Top Bar (Left: Settings/Rewards/Shop/Mute · Right: Coins & Gems)
+	var top := HBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 20; top.offset_right = -20; top.offset_top = 16; top.offset_bottom = 68
+	top.add_theme_constant_override("separation", 10)
+	title_panel.add_child(top)
+
+	var mute_btn := Button.new()
+	mute_btn.text = "🔇" if bool(GameData.save["settings"]["muted"]) else "🔊"
+	UiTheme.style_button(mute_btn, Color(0.08, 0.12, 0.20, 0.88), Color(0.4, 0.5, 0.65, 0.45), Color.WHITE, 18)
+	mute_btn.pressed.connect(func():
+		GameData.save["settings"]["muted"] = not bool(GameData.save["settings"]["muted"])
+		GameData.persist()
+		_build_title_ui()
+	)
+	top.add_child(mute_btn)
+
+	var set_btn := Button.new(); set_btn.text = "الإعدادات"
+	UiTheme.style_button(set_btn, Color(0.08, 0.12, 0.20, 0.88), Color(0.4, 0.5, 0.65, 0.45), Color.WHITE, 16)
+	set_btn.pressed.connect(func(): AudioMgr.play_click(); _set_phase(Phase.SETTINGS))
+	top.add_child(set_btn)
+
+	var rew_btn := Button.new(); rew_btn.text = "المهام والهدايا"
+	UiTheme.style_button(rew_btn, Color(0.16, 0.12, 0.06, 0.90), Color(0.98, 0.76, 0.18, 0.7), Color(1.0, 0.92, 0.65), 16)
+	rew_btn.pressed.connect(func(): AudioMgr.play_click(); _set_phase(Phase.REWARDS))
+	top.add_child(rew_btn)
+
+	var shop_btn := Button.new(); shop_btn.text = "المتجر"
+	UiTheme.style_button(shop_btn, Color(0.06, 0.16, 0.24, 0.90), Color(0.22, 0.80, 0.98, 0.7), Color(0.75, 0.95, 1.0), 16)
+	shop_btn.pressed.connect(func(): AudioMgr.play_click(); _set_phase(Phase.SHOP))
+	top.add_child(shop_btn)
+
+	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; top.add_child(sp)
+
+	var free_gem := Button.new()
+	var cd := NativeBridge.get_free_gem_cooldown_sec()
+	free_gem.text = ("جوهرة مجانية (%ds)" % cd) if cd > 0 else "▶ +1 ♦ جوهرة مجانية"
+	free_gem.disabled = cd > 0
+	UiTheme.style_button(free_gem, Color(0.06, 0.28, 0.22, 0.92), Color(0.18, 0.88, 0.62, 0.8), Color(0.82, 1.0, 0.92), 15)
+	free_gem.pressed.connect(func():
+		NativeBridge.show_rewarded_ad(func(ok: bool, _m: String):
+			if ok:
+				NativeBridge.mark_free_gem_claimed()
+				GameData.save["gems"] = int(GameData.save["gems"]) + 1
+				GameData.persist()
+				AudioMgr.play_gem()
+				show_toast("تمت إضافة +1 جوهرة مجانية!")
+				_build_title_ui()
+		)
+	)
+	top.add_child(free_gem)
+
+	var wal := UiTheme.make_panel(Color(0.06, 0.10, 0.18, 0.90), Color(0.98, 0.76, 0.18, 0.55), 14, 10)
+	var wh := HBoxContainer.new(); wh.add_theme_constant_override("separation", 14)
+	wh.add_child(UiTheme.make_label("♦ %d" % int(GameData.save["gems"]), 18, Color(0.32, 0.88, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	wh.add_child(UiTheme.make_label("● %d" % int(GameData.save["coins"]), 18, Color(1.0, 0.82, 0.22), HORIZONTAL_ALIGNMENT_CENTER))
+	wal.add_child(wh)
+	top.add_child(wal)
+
+	# Right Hero Column (Title + 4 Mode Switcher + Play CTA + Garage 3D + Stages)
+	var hero := VBoxContainer.new()
+	hero.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	hero.offset_right = -26; hero.offset_left = -540; hero.offset_top = -150; hero.offset_bottom = 220
+	hero.add_theme_constant_override("separation", 12)
+	title_panel.add_child(hero)
+
+	var title_lbl := UiTheme.make_label("قمة السرعة 3D", 48, Color(1.0, 0.84, 0.24), HORIZONTAL_ALIGNMENT_RIGHT)
+	title_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
+	title_lbl.add_theme_constant_override("shadow_offset_y", 4)
+	hero.add_child(title_lbl)
+
+	var sub_lbl := UiTheme.make_label("%s  ·  %dm  ·  %s" % [b["name"], int(b["stage_length"]), v["name"]], 18, Color(0.88, 0.95, 1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+	hero.add_child(sub_lbl)
+
+	# 4-Mode Selector Pill Row
+	var mode_box := UiTheme.make_panel(Color(0.05, 0.08, 0.14, 0.86), Color(1, 1, 1, 0.18), 14, 6)
+	var mode_row := HBoxContainer.new(); mode_row.add_theme_constant_override("separation", 6)
+	for m_id in GameData.GAME_MODE_ORDER:
+		var m_btn := Button.new()
+		m_btn.text = GameData.GAME_MODES[m_id]["name"]
+		m_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var active: bool = (String(GameData.save["selected_mode"]) == String(m_id))
+		var bg := Color(0.95, 0.26, 0.36) if (active and m_id == "hazards") else (Color(0.98, 0.68, 0.10) if active else Color(0.10, 0.14, 0.22, 0.7))
+		var tc := Color(0.06, 0.08, 0.12) if (active and m_id != "hazards") else Color.WHITE
+		UiTheme.style_button(m_btn, bg, bg.lightened(0.2), tc, 15, 10)
+		m_btn.pressed.connect(func():
+			AudioMgr.play_click()
+			GameData.save["selected_mode"] = m_id
+			GameData.persist()
+			_rebuild_scene_for_selection()
+			_build_title_ui()
+		)
+		mode_row.add_child(m_btn)
+	mode_box.add_child(mode_row)
+	hero.add_child(mode_box)
+
+	# Primary Gold Play Button
+	var play_btn := Button.new()
+	play_btn.text = "◀  ابدأ السباق الآن"
+	play_btn.custom_minimum_size = Vector2(0, 68)
+	UiTheme.style_button(play_btn, Color(0.98, 0.70, 0.10), Color(1.0, 0.90, 0.52), Color(0.06, 0.09, 0.14), 26, 16)
+	play_btn.pressed.connect(_start_race)
+	hero.add_child(play_btn)
+
+	# Secondary Row: Garage 360° 3D + Stages (10 Worlds)
+	var sec := HBoxContainer.new(); sec.add_theme_constant_override("separation", 12)
+	var gar_btn := Button.new()
+	gar_btn.text = "الكراج 3D · مركبات وترقيات"
+	gar_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gar_btn.custom_minimum_size = Vector2(0, 56)
+	UiTheme.style_button(gar_btn, Color(0.06, 0.22, 0.34, 0.92), Color(0.22, 0.80, 0.98, 0.85), Color.WHITE, 18, 14)
+	gar_btn.pressed.connect(func(): AudioMgr.play_click(); _set_phase(Phase.GARAGE))
+	sec.add_child(gar_btn)
+
+	var stg_btn := Button.new()
+	stg_btn.text = "المراحل والمدن (%d/10)" % (GameData.save["unlocked_biomes"] as Array).size()
+	stg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stg_btn.custom_minimum_size = Vector2(0, 56)
+	UiTheme.style_button(stg_btn, Color(0.08, 0.24, 0.18, 0.92), Color(0.24, 0.84, 0.54, 0.8), Color.WHITE, 18, 14)
+	stg_btn.pressed.connect(func(): AudioMgr.play_click(); _set_phase(Phase.STAGES))
+	sec.add_child(stg_btn)
+	hero.add_child(sec)
+
+# --- 2. INTERACTIVE 360° 3D GARAGE SHOWROOM ---
+func _build_garage_ui() -> void:
+	_clear_ctrl(garage_panel)
+	var v_id: String = GameData.save["selected_vehicle"]
+	var v: Dictionary = GameData.VEHICLES[v_id]
+
+	# Left Sleek Carbon Card Panel (45% width — leaving right 55% OPEN for live 360° 3D car orbit!)
+	var card := UiTheme.make_panel(Color(0.04, 0.07, 0.13, 0.92), Color(0.22, 0.78, 0.98, 0.65), 18, 14)
+	card.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	card.offset_left = 18; card.offset_right = 560; card.offset_top = 18; card.offset_bottom = -18
+	garage_panel.add_child(card)
+
+	var col := VBoxContainer.new(); col.add_theme_constant_override("separation", 10)
+	card.add_child(col)
+
+	# Header: Close + Title + Wallet
+	var hdr := HBoxContainer.new(); hdr.add_theme_constant_override("separation", 8)
+	var back_btn := Button.new(); back_btn.text = "✕ إغلاق"
+	UiTheme.style_button(back_btn, Color(0.18, 0.10, 0.14), Color(0.95, 0.35, 0.42, 0.7), Color.WHITE, 15, 10)
+	back_btn.pressed.connect(func(): AudioMgr.play_click(); _set_phase(Phase.TITLE))
+	hdr.add_child(back_btn)
+	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hdr.add_child(sp)
+	hdr.add_child(UiTheme.make_label("♦ %d   ● %d" % [int(GameData.save["gems"]), int(GameData.save["coins"])], 16, Color(1.0, 0.85, 0.25), HORIZONTAL_ALIGNMENT_CENTER))
+	hdr.add_child(UiTheme.make_label("الكراج 3D", 22, Color(0.45, 0.90, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+	col.add_child(hdr)
+
+	# 4 Garage Tabs
+	var tabs := HBoxContainer.new(); tabs.add_theme_constant_override("separation", 6)
+	for pair in [["upgrades", "الترقيات"], ["vehicles", "المركبات (7)"], ["skins", "الألوان"], ["gadgets", "المعدات"]]:
+		var tb := Button.new(); tb.text = pair[1]; tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var on: bool = (_garage_tab == String(pair[0]))
+		UiTheme.style_button(tb, Color(0.18, 0.74, 0.98) if on else Color(0.09, 0.13, 0.21), Color(0.35, 0.85, 1.0, 0.6), Color(0.04, 0.08, 0.14) if on else Color.WHITE, 15, 10)
+		tb.pressed.connect(func(): AudioMgr.play_click(); _garage_tab = pair[0]; _build_garage_ui())
+		tabs.add_child(tb)
+	col.add_child(tabs)
+
+	# Scrollable Tab Body
+	var scroll := ScrollContainer.new(); scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var list := VBoxContainer.new(); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL; list.add_theme_constant_override("separation", 8)
+	scroll.add_child(list)
+	col.add_child(scroll)
+
+	if _garage_tab == "upgrades":
+		var upgs: Dictionary = GameData.save["upgrades"][v_id]
+		for u_key in GameData.UPGRADE_ORDER:
+			var lvl := int(upgs.get(u_key, 1))
+			var cost := GameData.get_upgrade_cost(u_key, lvl)
+			var row_p := UiTheme.make_panel(Color(0.08, 0.12, 0.20, 0.9), Color(0.25, 0.45, 0.65, 0.4), 12, 10)
+			var rh := HBoxContainer.new(); rh.add_theme_constant_override("separation", 10)
+			var buy := Button.new()
+			buy.text = "الحد الأقصى ✓" if lvl >= GameData.MAX_UPGRADE_LEVEL else ("ترقية · %d ●" % cost)
+			buy.disabled = lvl >= GameData.MAX_UPGRADE_LEVEL or int(GameData.save["coins"]) < cost
+			UiTheme.style_button(buy, Color(0.98, 0.70, 0.12), Color(1, 0.88, 0.4), Color(0.05, 0.08, 0.12), 15, 10)
+			buy.pressed.connect(func():
+				if int(GameData.save["coins"]) >= cost and lvl < GameData.MAX_UPGRADE_LEVEL:
+					GameData.save["coins"] = int(GameData.save["coins"]) - cost
+					GameData.save["upgrades"][v_id][u_key] = lvl + 1
+					GameData.persist()
+					AudioMgr.play_coin()
+					_build_garage_ui()
+			)
+			rh.add_child(buy)
+			var sp2 := Control.new(); sp2.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rh.add_child(sp2)
+			rh.add_child(UiTheme.make_label("%s  (%d/10)" % [GameData.UPGRADE_META[u_key]["name"], lvl], 17, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+			row_p.add_child(rh)
+			list.add_child(row_p)
+	elif _garage_tab == "vehicles":
+		for vid in GameData.VEHICLE_ORDER:
+			var vc: Dictionary = GameData.VEHICLES[vid]
+			var owned: bool = (GameData.save["unlocked_vehicles"] as Array).has(vid)
+			var sel: bool = (v_id == String(vid))
+			var rp := UiTheme.make_panel(Color(0.10, 0.16, 0.28, 0.95) if sel else Color(0.07, 0.10, 0.18, 0.9), Color(1.0, 0.78, 0.18, 0.9) if sel else Color(1, 1, 1, 0.16), 12, 10)
+			var rh := HBoxContainer.new(); rh.add_theme_constant_override("separation", 8)
+			if owned:
+				var sb := Button.new(); sb.text = "مختارة ✓" if sel else "اختيار"
+				UiTheme.style_button(sb, Color(0.98, 0.72, 0.12) if sel else Color(0.14, 0.56, 0.88), Color(1, 1, 1, 0.4), Color(0.05, 0.08, 0.12) if sel else Color.WHITE, 15, 10)
+				sb.pressed.connect(func():
+					AudioMgr.play_click()
+					GameData.save["selected_vehicle"] = vid
+					GameData.persist()
+					_rebuild_scene_for_selection()
+					_build_garage_ui()
+				)
+				rh.add_child(sb)
+			else:
+				var bc := Button.new(); bc.text = "%d ●" % int(vc["cost"])
+				bc.disabled = int(GameData.save["coins"]) < int(vc["cost"])
+				UiTheme.style_button(bc, Color(0.98, 0.70, 0.12), Color(1, 0.9, 0.5), Color(0.05, 0.08, 0.12), 14, 10)
+				bc.pressed.connect(func():
+					GameData.save["coins"] = int(GameData.save["coins"]) - int(vc["cost"])
+					GameData.save["unlocked_vehicles"].append(vid)
+					GameData.save["selected_vehicle"] = vid
+					GameData.persist()
+					AudioMgr.play_stunt()
+					_rebuild_scene_for_selection()
+					_build_garage_ui()
+				)
+				rh.add_child(bc)
+				var bg := Button.new(); bg.text = "%d ♦" % int(vc["gem_cost"])
+				bg.disabled = int(GameData.save["gems"]) < int(vc["gem_cost"])
+				UiTheme.style_button(bg, Color(0.12, 0.68, 0.92), Color(0.5, 0.92, 1.0), Color.WHITE, 14, 10)
+				bg.pressed.connect(func():
+					GameData.save["gems"] = int(GameData.save["gems"]) - int(vc["gem_cost"])
+					GameData.save["unlocked_vehicles"].append(vid)
+					GameData.save["selected_vehicle"] = vid
+					GameData.persist()
+					AudioMgr.play_gem()
+					_rebuild_scene_for_selection()
+					_build_garage_ui()
+				)
+				rh.add_child(bg)
+			var sp3 := Control.new(); sp3.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rh.add_child(sp3)
+			var info := VBoxContainer.new()
+			info.add_child(UiTheme.make_label(vc["name"], 17, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+			info.add_child(UiTheme.make_label("★ %s" % vc["perk_name"], 13, vc["perk_accent"], HORIZONTAL_ALIGNMENT_RIGHT))
+			rh.add_child(info)
+			rp.add_child(rh)
+			list.add_child(rp)
+	elif _garage_tab == "skins":
+		var eq_skin: String = GameData.save["equipped_skins"].get(v_id, "stock")
+		for sid in GameData.SKIN_ORDER:
+			var sc: Dictionary = GameData.SKINS[sid]
+			var owned: bool = (GameData.save["unlocked_skins"] as Array).has(sid)
+			var eq: bool = (eq_skin == String(sid))
+			var rp := UiTheme.make_panel(Color(0.08, 0.12, 0.20, 0.9), Color(0.22, 0.80, 0.98, 0.6) if eq else Color(1, 1, 1, 0.16), 12, 10)
+			var rh := HBoxContainer.new(); rh.add_theme_constant_override("separation", 8)
+			var btn := Button.new()
+			btn.text = "مُطبّق ✓" if eq else ("تطبيق" if owned else ("%d ●" % int(sc["cost"])))
+			btn.disabled = (not owned) and int(GameData.save["coins"]) < int(sc["cost"])
+			UiTheme.style_button(btn, Color(0.16, 0.76, 0.56) if eq else Color(0.98, 0.70, 0.12), Color(1, 1, 1, 0.4), Color(0.05, 0.08, 0.12), 15, 10)
+			btn.pressed.connect(func():
+				if not owned:
+					GameData.save["coins"] = int(GameData.save["coins"]) - int(sc["cost"])
+					GameData.save["unlocked_skins"].append(sid)
+				GameData.save["equipped_skins"][v_id] = sid
+				GameData.persist()
+				AudioMgr.play_coin()
+				_rebuild_scene_for_selection()
+				_build_garage_ui()
+			)
+			rh.add_child(btn)
+			var sp4 := Control.new(); sp4.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rh.add_child(sp4)
+			rh.add_child(UiTheme.make_label(sc["name"], 17, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+			rp.add_child(rh)
+			list.add_child(rp)
+	else: # gadgets
+		var eq_g: String = GameData.save["equipped_gadget"]
+		for gid in GameData.GADGET_ORDER:
+			var gc: Dictionary = GameData.GADGETS[gid]
+			var owned: bool = (GameData.save["unlocked_gadgets"] as Array).has(gid)
+			var eq: bool = (eq_g == String(gid))
+			var rp := UiTheme.make_panel(Color(0.08, 0.12, 0.20, 0.9), Color(0.22, 0.80, 0.98, 0.6) if eq else Color(1, 1, 1, 0.16), 12, 10)
+			var rh := HBoxContainer.new(); rh.add_theme_constant_override("separation", 8)
+			var btn := Button.new()
+			btn.text = "مُجهّز ✓" if eq else ("تجهيز" if owned else ("%d ●" % int(gc["cost"])))
+			btn.disabled = (not owned) and int(GameData.save["coins"]) < int(gc["cost"])
+			UiTheme.style_button(btn, Color(0.16, 0.76, 0.56) if eq else Color(0.98, 0.70, 0.12), Color(1, 1, 1, 0.4), Color(0.05, 0.08, 0.12), 15, 10)
+			btn.pressed.connect(func():
+				if not owned:
+					GameData.save["coins"] = int(GameData.save["coins"]) - int(gc["cost"])
+					GameData.save["unlocked_gadgets"].append(gid)
+				GameData.save["equipped_gadget"] = gid
+				GameData.persist()
+				AudioMgr.play_coin()
+				_rebuild_scene_for_selection()
+				_build_garage_ui()
+			)
+			rh.add_child(btn)
+			var sp5 := Control.new(); sp5.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rh.add_child(sp5)
+			var inf := VBoxContainer.new()
+			inf.add_child(UiTheme.make_label(gc["name"], 17, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+			inf.add_child(UiTheme.make_label(gc["desc"], 13, Color(0.75, 0.85, 0.95), HORIZONTAL_ALIGNMENT_RIGHT))
+			rh.add_child(inf)
+			rp.add_child(rh)
+			list.add_child(rp)
+
+	# Bottom Launch Button
+	var go_btn := Button.new(); go_btn.text = "◀  انطلق للسباق بهذه المركبة"
+	go_btn.custom_minimum_size = Vector2(0, 50)
+	UiTheme.style_button(go_btn, Color(0.98, 0.70, 0.10), Color(1, 0.9, 0.5), Color(0.05, 0.08, 0.12), 20, 12)
+	go_btn.pressed.connect(_start_race)
+	col.add_child(go_btn)
+
+	# Right-side 360° Vehicle Name & Orbit Hint Banner (non-blocking so finger rotates 3D car!)
+	var badge := UiTheme.make_panel(Color(0.04, 0.08, 0.14, 0.80), Color(0.22, 0.82, 0.98, 0.6), 14, 10)
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	badge.offset_right = -24; badge.offset_left = -380; badge.offset_top = 20; badge.offset_bottom = 96
+	var bv := VBoxContainer.new(); bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bv.add_child(UiTheme.make_label("%s  ·  ★ %s" % [v["name"], v["perk_name"]], 20, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+	bv.add_child(UiTheme.make_label("↻ اسحب بإصبعك لتدوير المجسم ثلاثي الأبعاد 360°", 13, Color(0.55, 0.92, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+	badge.add_child(bv)
+	garage_panel.add_child(badge)
+
+# --- 3. STAGES (10 WORLDS), SHOP, REWARDS, SETTINGS, PAUSE & GAMEOVER MODALS ---
+func _make_centered_modal(title: String, w := 760, h := 520) -> VBoxContainer:
+	_clear_ctrl(modal_overlay)
+	var bg := ColorRect.new(); bg.color = Color(0.02, 0.04, 0.08, 0.72); bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	modal_overlay.add_child(bg)
+	var panel := UiTheme.make_panel(Color(0.05, 0.08, 0.15, 0.96), Color(0.28, 0.76, 0.98, 0.65), 20, 16)
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -w * 0.5; panel.offset_right = w * 0.5
+	panel.offset_top = -h * 0.5; panel.offset_bottom = h * 0.5
+	modal_overlay.add_child(panel)
+	var col := VBoxContainer.new(); col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+	var hdr := HBoxContainer.new()
+	var close := Button.new(); close.text = "✕"
+	UiTheme.style_button(close, Color(0.18, 0.10, 0.14), Color(0.95, 0.35, 0.42, 0.7), Color.WHITE, 18, 10)
+	close.pressed.connect(func(): AudioMgr.play_click(); _handle_back_action())
+	hdr.add_child(close)
+	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hdr.add_child(sp)
+	hdr.add_child(UiTheme.make_label(title, 24, Color(1.0, 0.85, 0.24), HORIZONTAL_ALIGNMENT_RIGHT))
+	col.add_child(hdr)
+	return col
+
+func _build_stages_modal() -> void:
+	var col := _make_centered_modal("المراحل والمدن العالمية (10 عوالم 3D)", 820, 560)
+	var scroll := ScrollContainer.new(); scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var grid := GridContainer.new(); grid.columns = 2; grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 10); grid.add_theme_constant_override("v_separation", 10)
+	scroll.add_child(grid); col.add_child(scroll)
+
+	for bid in GameData.BIOME_ORDER:
+		var b: Dictionary = GameData.BIOMES[bid]
+		var unlocked: bool = (GameData.save["unlocked_biomes"] as Array).has(bid)
+		var sel: bool = (String(GameData.save["selected_biome"]) == String(bid))
+		var p := UiTheme.make_panel(Color(0.10, 0.18, 0.28) if sel else Color(0.07, 0.10, 0.18), Color(1, 0.8, 0.2) if sel else Color(1, 1, 1, 0.18), 14, 12)
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var rh := HBoxContainer.new(); rh.add_theme_constant_override("separation", 8)
+		var btn := Button.new()
+		if unlocked:
+			btn.text = "مختارة ✓" if sel else "اختر"
+			UiTheme.style_button(btn, Color(0.98, 0.72, 0.12) if sel else Color(0.16, 0.62, 0.92), Color(1, 1, 1, 0.4), Color(0.05, 0.08, 0.12) if sel else Color.WHITE, 15, 10)
+			btn.pressed.connect(func():
+				AudioMgr.play_click()
+				GameData.save["selected_biome"] = bid
+				GameData.persist()
+				_rebuild_scene_for_selection()
+				_build_stages_modal()
+			)
+		else:
+			btn.text = "فتح %d ♦" % int(b["gem_unlock"])
+			btn.disabled = int(GameData.save["gems"]) < int(b["gem_unlock"])
+			UiTheme.style_button(btn, Color(0.12, 0.65, 0.88), Color(0.5, 0.92, 1.0), Color.WHITE, 14, 10)
+			btn.pressed.connect(func():
+				GameData.save["gems"] = int(GameData.save["gems"]) - int(b["gem_unlock"])
+				GameData.save["unlocked_biomes"].append(bid)
+				GameData.save["selected_biome"] = bid
+				GameData.persist()
+				AudioMgr.play_gem()
+				_rebuild_scene_for_selection()
+				_build_stages_modal()
+			)
+		rh.add_child(btn)
+		var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rh.add_child(sp)
+		var inf := VBoxContainer.new()
+		inf.add_child(UiTheme.make_label(b["name"], 17, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+		inf.add_child(UiTheme.make_label("الطول: %dm · أفضل مسافة: %dm" % [int(b["stage_length"]), int(GameData.save["best_by_biome"].get(bid, 0))], 13, Color(0.75, 0.86, 0.96), HORIZONTAL_ALIGNMENT_RIGHT))
+		rh.add_child(inf)
+		p.add_child(rh); grid.add_child(p)
+
+	var play := Button.new(); play.text = "◀  انطلق في المرحلة المختارة"
+	play.custom_minimum_size = Vector2(0, 50)
+	UiTheme.style_button(play, Color(0.98, 0.70, 0.12), Color(1, 0.9, 0.5), Color(0.05, 0.08, 0.12), 20, 12)
+	play.pressed.connect(_start_race)
+	col.add_child(play)
+
+func _build_shop_modal() -> void:
+	var col := _make_centered_modal("متجر قمة السرعة (Google Play Billing)", 760, 540)
+	var scroll := ScrollContainer.new(); scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var list := VBoxContainer.new(); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL; list.add_theme_constant_override("separation", 10)
+	scroll.add_child(list); col.add_child(scroll)
+
+	for pid in ["gems_pack_small", "gems_pack_medium", "gems_pack_large", "remove_ads", "pro_bundle_car"]:
+		var pr: Dictionary = GameData.STORE_PRODUCTS[pid]
+		var owned: bool = (String(pid) == "remove_ads" and bool(GameData.save["remove_ads_owned"])) or (String(pid) == "pro_bundle_car" and (GameData.save["unlocked_vehicles"] as Array).has("desert_beast"))
+		var p := UiTheme.make_panel(Color(0.08, 0.12, 0.22), Color(0.22, 0.80, 0.98, 0.5), 14, 12)
+		var rh := HBoxContainer.new(); rh.add_theme_constant_override("separation", 10)
+		var buy := Button.new()
+		buy.text = "مُفعّل ✓" if owned else String(pr["price"])
+		buy.disabled = owned
+		UiTheme.style_button(buy, Color(0.14, 0.78, 0.56) if not owned else Color(0.2, 0.25, 0.32), Color(0.6, 1.0, 0.85), Color(0.04, 0.08, 0.12) if not owned else Color.WHITE, 16, 10)
+		buy.pressed.connect(func():
+			NativeBridge.purchase_product(pid, func(ok: bool, _id: String, msg: String):
+				if ok:
+					AudioMgr.play_gem()
+					show_toast(msg)
+					_rebuild_scene_for_selection()
+					_build_shop_modal()
+				else:
+					show_toast(msg)
+			)
+		)
+		rh.add_child(buy)
+		var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rh.add_child(sp)
+		rh.add_child(UiTheme.make_label(pr["title"], 18, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+		p.add_child(rh); list.add_child(p)
+
+	var rest := Button.new(); rest.text = "استعادة المشتريات السابقة"
+	UiTheme.style_button(rest, Color(0.10, 0.16, 0.28), Color(0.35, 0.75, 0.98, 0.6), Color.WHITE, 16, 10)
+	rest.pressed.connect(func(): NativeBridge.restore_purchases(func(m: String): show_toast(m)))
+	col.add_child(rest)
+
+func _build_rewards_modal() -> void:
+	var col := _make_centered_modal("المهام اليومية ومكافأة الدخول", 720, 500)
+	var today := GameData.get_today_key()
+	var can_daily := String(GameData.save.get("last_daily_claim", "")) != today
+
+	var dp := UiTheme.make_panel(Color(0.14, 0.11, 0.05), Color(1.0, 0.78, 0.18, 0.75), 14, 12)
+	var dh := HBoxContainer.new()
+	var dbtn := Button.new(); dbtn.text = "استلم +250 ● و +1 ♦" if can_daily else "تم الاستلام اليوم ✓"
+	dbtn.disabled = not can_daily
+	UiTheme.style_button(dbtn, Color(0.98, 0.72, 0.12), Color(1, 0.9, 0.5), Color(0.05, 0.08, 0.12), 16, 10)
+	dbtn.pressed.connect(func():
+		GameData.save["last_daily_claim"] = today
+		GameData.save["coins"] = int(GameData.save["coins"]) + 250
+		GameData.save["gems"] = int(GameData.save["gems"]) + 1
+		GameData.persist()
+		AudioMgr.play_gem()
+		show_toast("تم استلام المكافأة اليومية!")
+		_build_rewards_modal()
+	)
+	dh.add_child(dbtn)
+	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; dh.add_child(sp)
+	dh.add_child(UiTheme.make_label("هدية الدخول اليومية", 19, Color(1, 0.9, 0.5), HORIZONTAL_ALIGNMENT_RIGHT))
+	dp.add_child(dh); col.add_child(dp)
+
+	var missions: Dictionary = GameData.save["missions"]
+	for mk in missions.keys():
+		var m: Dictionary = missions[mk]
+		var done := int(m["progress"]) >= int(m["target"])
+		var claimed := bool(m["claimed"])
+		var mp := UiTheme.make_panel(Color(0.08, 0.12, 0.20), Color(0.22, 0.85, 0.56, 0.7) if done and not claimed else Color(1, 1, 1, 0.16), 14, 12)
+		var mh := HBoxContainer.new()
+		var mb := Button.new()
+		mb.text = "تم ✓" if claimed else ("استلم +%d● +%d♦" % [int(m["coins"]), int(m["gems"])])
+		mb.disabled = claimed or not done
+		UiTheme.style_button(mb, Color(0.16, 0.78, 0.56), Color(0.6, 1, 0.8), Color(0.04, 0.08, 0.12), 14, 10)
+		mb.pressed.connect(func():
+			m["claimed"] = true
+			GameData.save["coins"] = int(GameData.save["coins"]) + int(m["coins"])
+			GameData.save["gems"] = int(GameData.save["gems"]) + int(m["gems"])
+			GameData.persist()
+			AudioMgr.play_gem()
+			show_toast("تم استلام مكافأة المهمة!")
+			_build_rewards_modal()
+		)
+		mh.add_child(mb)
+		var sp2 := Control.new(); sp2.size_flags_horizontal = Control.SIZE_EXPAND_FILL; mh.add_child(sp2)
+		mh.add_child(UiTheme.make_label("%s (%d/%d)" % [m["title"], int(m["progress"]), int(m["target"])], 16, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT))
+		mp.add_child(mh); col.add_child(mp)
+
+func _build_settings_modal() -> void:
+	var col := _make_centered_modal("إعدادات اللعبة 3D", 680, 480)
+	var st: Dictionary = GameData.save["settings"]
+
+	# Camera mode selector
+	var c_row := HBoxContainer.new(); c_row.add_theme_constant_override("separation", 8)
+	var cam_names := ["جانبية 3D", "خلف السيارة 3D", "قمرة القيادة 3D"]
+	for i in range(3):
+		var cb := Button.new(); cb.text = cam_names[i]; cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var on := (camera_mode == i)
+		UiTheme.style_button(cb, Color(0.18, 0.74, 0.98) if on else Color(0.09, 0.13, 0.22), Color(0.4, 0.85, 1.0, 0.5), Color(0.04, 0.08, 0.12) if on else Color.WHITE, 15, 10)
+		cb.pressed.connect(func(): camera_mode = i; st["camera_mode"] = i; GameData.persist(); _build_settings_modal())
+		c_row.add_child(cb)
+	col.add_child(UiTheme.make_label("زاوية الكاميرا ثلاثية الأبعاد:", 16, Color(0.8, 0.9, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+	col.add_child(c_row)
+
+	# Graphics Quality selector
+	var q_row := HBoxContainer.new(); q_row.add_theme_constant_override("separation", 8)
+	var q_names := ["منخفض", "متوسط", "عالي + ظلال"]
+	for i in range(3):
+		var qb := Button.new(); qb.text = q_names[i]; qb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var on := (int(st.get("quality", 2)) == i)
+		UiTheme.style_button(qb, Color(0.98, 0.72, 0.12) if on else Color(0.09, 0.13, 0.22), Color(1, 0.85, 0.4, 0.5), Color(0.05, 0.08, 0.12) if on else Color.WHITE, 15, 10)
+		qb.pressed.connect(func(): st["quality"] = i; GameData.persist(); _apply_biome_atmosphere(GameData.save["selected_biome"]); _build_settings_modal())
+		q_row.add_child(qb)
+	col.add_child(UiTheme.make_label("جودة الرسوميات والإضاءة:", 16, Color(0.8, 0.9, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+	col.add_child(q_row)
+
+	# Haptics + Mute toggles
+	var t_row := HBoxContainer.new(); t_row.add_theme_constant_override("separation", 10)
+	var hb := Button.new(); hb.text = "اهتزاز اللمس: " + ("مفعّل" if bool(st["haptics"]) else "متوقف"); hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiTheme.style_button(hb, Color(0.10, 0.28, 0.22) if bool(st["haptics"]) else Color(0.12, 0.14, 0.20), Color(0.2, 0.85, 0.6, 0.6), Color.WHITE, 16, 10)
+	hb.pressed.connect(func(): st["haptics"] = not bool(st["haptics"]); GameData.persist(); _build_settings_modal())
+	t_row.add_child(hb)
+
+	var mb := Button.new(); mb.text = "الصوت والموسيقى: " + ("مكتوم" if bool(st["muted"]) else "نشط"); mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiTheme.style_button(mb, Color(0.28, 0.10, 0.14) if bool(st["muted"]) else Color(0.10, 0.20, 0.30), Color(0.5, 0.7, 0.9, 0.6), Color.WHITE, 16, 10)
+	mb.pressed.connect(func(): st["muted"] = not bool(st["muted"]); GameData.persist(); _build_settings_modal())
+	t_row.add_child(mb)
+	col.add_child(t_row)
+
+	# Footer: Privacy + Reset
+	var f_row := HBoxContainer.new(); f_row.add_theme_constant_override("separation", 10)
+	var rb := Button.new(); rb.text = "إعادة ضبط التقدم"
+	UiTheme.style_button(rb, Color(0.32, 0.10, 0.14), Color(0.95, 0.35, 0.42), Color.WHITE, 15, 10)
+	rb.pressed.connect(func(): GameData.reset_save(); _rebuild_scene_for_selection(); show_toast("تمت إعادة ضبط التقدم"); _set_phase(Phase.TITLE))
+	f_row.add_child(rb)
+	var pb := Button.new(); pb.text = "سياسة الخصوصية (Google Play)"
+	UiTheme.style_button(pb, Color(0.08, 0.18, 0.28), Color(0.28, 0.78, 0.98), Color.WHITE, 15, 10)
+	pb.pressed.connect(func(): OS.shell_open("https://github.com/sajadjoja-commits/Peak-Racer-2D/blob/main/public/privacy.html"))
+	f_row.add_child(pb)
+	col.add_child(f_row)
+
+func _build_pause_modal() -> void:
+	var col := _make_centered_modal("السباق متوقف مؤقتاً", 480, 360)
+	for pair in [
+		["▶ استئناف السباق", Color(0.16, 0.78, 0.56), func(): _set_phase(Phase.PLAYING)],
+		["↻ إعادة السباق", Color(0.98, 0.70, 0.12), _start_race],
+		["الكراج 3D", Color(0.12, 0.56, 0.88), func(): _set_phase(Phase.GARAGE)],
+		["القائمة الرئيسية", Color(0.18, 0.20, 0.28), func(): NativeBridge.maybe_show_interstitial_on_exit(); _rebuild_scene_for_selection(); _set_phase(Phase.TITLE)],
+	]:
+		var b := Button.new(); b.text = pair[0]; b.custom_minimum_size = Vector2(0, 50)
+		UiTheme.style_button(b, pair[1], Color(1, 1, 1, 0.35), Color(0.04, 0.08, 0.12) if pair[1].v > 0.75 else Color.WHITE, 18, 12)
+		b.pressed.connect(pair[2])
+		col.add_child(b)
+
+func _build_gameover_modal() -> void:
+	var title := "🏆 اكتملت المرحلة!" if sim.victory else ("نفد الوقود!" if sim.game_over_reason == "fuel" else ("انتهى الوقت!" if sim.game_over_reason == "time" else "تحطّمت المركبة!"))
+	var col := _make_centered_modal(title, 620, 440)
+	var b_coins := int(_last_run_result.get("bonus_coins", 0))
+	var b_gems := int(_last_run_result.get("bonus_gems", 0))
+	col.add_child(UiTheme.make_label("المسافة: %dm  ·  العملات: +%d ●  ·  الشقلبات: %d" % [sim.distance_m, sim.run_coins + b_coins, sim.total_flips], 19, Color(0.95, 0.98, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	if b_gems > 0:
+		col.add_child(UiTheme.make_label("مكافأة الإنجاز: +%d عملة و +%d جوهرة ♦" % [b_coins, b_gems], 17, Color(0.32, 0.92, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+
+	var row1 := HBoxContainer.new(); row1.add_theme_constant_override("separation", 10)
+	if not sim.victory:
+		var ad_rev := Button.new(); ad_rev.text = "▶ إنعاش مجاني +1♦ (إعلان)"; ad_rev.size_flags_horizontal = Control.SIZE_EXPAND_FILL; ad_rev.custom_minimum_size = Vector2(0, 52)
+		UiTheme.style_button(ad_rev, Color(0.14, 0.76, 0.54), Color(0.55, 1.0, 0.8), Color(0.04, 0.08, 0.12), 16, 12)
+		ad_rev.pressed.connect(func():
+			NativeBridge.show_rewarded_ad(func(ok: bool, _m: String):
+				if ok:
+					GameData.save["gems"] = int(GameData.save["gems"]) + 1
+					GameData.persist()
+					sim.revive(terrain)
+					_set_phase(Phase.PLAYING)
+			)
+		)
+		row1.add_child(ad_rev)
+		var gem_rev := Button.new(); gem_rev.text = "إنعاش فوري (1 ♦)"; gem_rev.size_flags_horizontal = Control.SIZE_EXPAND_FILL; gem_rev.custom_minimum_size = Vector2(0, 52)
+		gem_rev.disabled = int(GameData.save["gems"]) < 1
+		UiTheme.style_button(gem_rev, Color(0.12, 0.62, 0.92), Color(0.5, 0.9, 1.0), Color.WHITE, 16, 12)
+		gem_rev.pressed.connect(func():
+			GameData.save["gems"] = int(GameData.save["gems"]) - 1
+			GameData.persist()
+			sim.revive(terrain)
+			_set_phase(Phase.PLAYING)
+		)
+		row1.add_child(gem_rev)
+	elif not _victory_doubled:
+		var dbl := Button.new(); dbl.text = "▶ مضاعفة العملات ×2 (إعلان)"; dbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; dbl.custom_minimum_size = Vector2(0, 52)
+		UiTheme.style_button(dbl, Color(0.16, 0.78, 0.56), Color(0.6, 1, 0.85), Color(0.04, 0.08, 0.12), 18, 12)
+		dbl.pressed.connect(func():
+			NativeBridge.show_rewarded_ad(func(ok: bool, _m: String):
+				if ok:
+					_victory_doubled = true
+					GameData.save["coins"] = int(GameData.save["coins"]) + sim.run_coins + b_coins
+					GameData.persist()
+					show_toast("تمت مضاعفة أرباح السباق ×2!")
+					_build_gameover_modal()
+			)
+		)
+		row1.add_child(dbl)
+	col.add_child(row1)
+
+	var row2 := HBoxContainer.new(); row2.add_theme_constant_override("separation", 10)
+	var retry := Button.new(); retry.text = "↻ حاول مجدداً"; retry.size_flags_horizontal = Control.SIZE_EXPAND_FILL; retry.custom_minimum_size = Vector2(0, 52)
+	UiTheme.style_button(retry, Color(0.98, 0.70, 0.12), Color(1, 0.9, 0.5), Color(0.05, 0.08, 0.12), 18, 12)
+	retry.pressed.connect(func(): NativeBridge.maybe_show_interstitial_on_exit(); _start_race())
+	row2.add_child(retry)
+
+	var gar := Button.new(); gar.text = "الكراج 3D"; gar.size_flags_horizontal = Control.SIZE_EXPAND_FILL; gar.custom_minimum_size = Vector2(0, 52)
+	UiTheme.style_button(gar, Color(0.12, 0.42, 0.68), Color(0.4, 0.8, 1.0), Color.WHITE, 18, 12)
+	gar.pressed.connect(func(): _set_phase(Phase.GARAGE))
+	row2.add_child(gar)
+
+	var menu := Button.new(); menu.text = "الرئيسية"; menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL; menu.custom_minimum_size = Vector2(0, 52)
+	UiTheme.style_button(menu, Color(0.16, 0.18, 0.26), Color(1, 1, 1, 0.25), Color.WHITE, 18, 12)
+	menu.pressed.connect(func(): NativeBridge.maybe_show_interstitial_on_exit(); _rebuild_scene_for_selection(); _set_phase(Phase.TITLE))
+	row2.add_child(menu)
+	col.add_child(row2)
+
+# --- 4. LIVE GAMEPLAY HUD WITH MULTI-TOUCH PEDALS ---
+func _build_hud_ui() -> void:
+	# Top-Left Telemetry Strip
+	var tl := VBoxContainer.new()
+	tl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	tl.offset_left = 16; tl.offset_top = 14; tl.offset_right = 560
+	tl.add_theme_constant_override("separation", 6)
+	hud_panel.add_child(tl)
+
+	var bar1 := UiTheme.make_panel(Color(0.04, 0.07, 0.13, 0.82), Color(1, 1, 1, 0.18), 14, 8)
+	var bh1 := HBoxContainer.new(); bh1.add_theme_constant_override("separation", 14)
+	hud_fuel_lbl = UiTheme.make_label("وقود 100%", 14, Color(0.85, 0.95, 1.0), HORIZONTAL_ALIGNMENT_LEFT)
+	bh1.add_child(hud_fuel_lbl)
+	hud_fuel_bar = ProgressBar.new(); hud_fuel_bar.custom_minimum_size = Vector2(115, 14); hud_fuel_bar.show_percentage = false
+	bh1.add_child(hud_fuel_bar)
+	hud_dist_lbl = UiTheme.make_label("0m / 600m", 18, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT)
+	bh1.add_child(hud_dist_lbl)
+	hud_coins_lbl = UiTheme.make_label("● +0", 17, Color(1.0, 0.82, 0.22), HORIZONTAL_ALIGNMENT_LEFT)
+	bh1.add_child(hud_coins_lbl)
+	bar1.add_child(bh1); tl.add_child(bar1)
+
+	var bar2 := HBoxContainer.new(); bar2.add_theme_constant_override("separation", 8)
+	var st_p := UiTheme.make_panel(Color(0.04, 0.07, 0.13, 0.78), Color(0.98, 0.68, 0.18, 0.45), 12, 6)
+	var sh := HBoxContainer.new(); sh.add_theme_constant_override("separation", 8)
+	hud_stage_bar = ProgressBar.new(); hud_stage_bar.custom_minimum_size = Vector2(96, 10); hud_stage_bar.show_percentage = false
+	sh.add_child(hud_stage_bar)
+	hud_stage_lbl = UiTheme.make_label("المرتفعات", 13, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
+	sh.add_child(hud_stage_lbl)
+	st_p.add_child(sh); bar2.add_child(st_p)
+
+	var perk_p := UiTheme.make_panel(Color(0.05, 0.08, 0.14, 0.80), Color(1, 0.78, 0.18, 0.55), 12, 6)
+	hud_perk_lbl = UiTheme.make_label("★ التوازن", 13, Color(1.0, 0.82, 0.25), HORIZONTAL_ALIGNMENT_CENTER)
+	perk_p.add_child(hud_perk_lbl); bar2.add_child(perk_p)
+
+	var rival_p := UiTheme.make_panel(Color(0.06, 0.20, 0.16, 0.88), Color(0.22, 0.88, 0.62, 0.75), 12, 6)
+	hud_rival_lbl = UiTheme.make_label("المنافس +0m", 13, Color(0.45, 1.0, 0.72), HORIZONTAL_ALIGNMENT_CENTER)
+	rival_p.add_child(hud_rival_lbl); bar2.add_child(rival_p)
+
+	var combo_p := UiTheme.make_panel(Color(0.28, 0.14, 0.04, 0.92), Color(1.0, 0.75, 0.18, 0.85), 12, 6)
+	hud_combo_lbl = UiTheme.make_label("×2 كومبو", 13, Color(1.0, 0.90, 0.42), HORIZONTAL_ALIGNMENT_CENTER)
+	combo_p.add_child(hud_combo_lbl); combo_p.visible = false; bar2.add_child(combo_p)
+
+	var time_p := UiTheme.make_panel(Color(0.26, 0.06, 0.10, 0.92), Color(1.0, 0.35, 0.45, 0.85), 12, 6)
+	hud_time_lbl = UiTheme.make_label("32.0s", 14, Color(1.0, 0.65, 0.72), HORIZONTAL_ALIGNMENT_CENTER)
+	time_p.add_child(hud_time_lbl); time_p.visible = false; bar2.add_child(time_p)
+
+	var haz_p := UiTheme.make_panel(Color(0.45, 0.08, 0.12, 0.94), Color(1.0, 0.36, 0.36, 0.92), 12, 6)
+	hud_hazard_lbl = UiTheme.make_label("", 13, Color(1.0, 0.92, 0.65), HORIZONTAL_ALIGNMENT_CENTER)
+	haz_p.add_child(hud_hazard_lbl); haz_p.visible = false; bar2.add_child(haz_p)
+	tl.add_child(bar2)
+
+	# Top-Center Stunt Banner (positioned cleanly below Row 2 badges!)
+	hud_stunt_box = UiTheme.make_panel(Color(0.06, 0.10, 0.18, 0.90), Color(1.0, 0.78, 0.18, 0.85), 16, 10)
+	hud_stunt_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	hud_stunt_box.offset_top = 114; hud_stunt_box.offset_left = -180; hud_stunt_box.offset_right = 180
+	var sv := VBoxContainer.new()
+	hud_stunt_title = UiTheme.make_label("", 20, Color(1.0, 0.85, 0.24), HORIZONTAL_ALIGNMENT_CENTER)
+	hud_stunt_sub = UiTheme.make_label("", 14, Color(0.85, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+	sv.add_child(hud_stunt_title); sv.add_child(hud_stunt_sub)
+	hud_stunt_box.add_child(sv); hud_stunt_box.visible = false
+	hud_panel.add_child(hud_stunt_box)
+
+	# Top-Right Utility Controls (3D Camera Toggle + Mute + Restart + Pause)
+	var tr := HBoxContainer.new()
+	tr.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	tr.offset_right = -16; tr.offset_top = 14; tr.offset_left = -360
+	tr.alignment = BoxContainer.ALIGNMENT_END
+	tr.add_theme_constant_override("separation", 8)
+	hud_panel.add_child(tr)
+
+	hud_cam_btn = Button.new(); hud_cam_btn.text = "جانبية 3D 🎥"
+	UiTheme.style_button(hud_cam_btn, Color(0.06, 0.12, 0.22, 0.86), Color(0.28, 0.78, 0.98, 0.65), Color.WHITE, 14, 10)
+	hud_cam_btn.pressed.connect(_cycle_camera)
+	tr.add_child(hud_cam_btn)
+
+	hud_mute_btn = Button.new(); hud_mute_btn.text = "🔊"
+	UiTheme.style_button(hud_mute_btn, Color(0.06, 0.10, 0.18, 0.86), Color(1, 1, 1, 0.25), Color.WHITE, 16, 10)
+	hud_mute_btn.pressed.connect(func():
+		GameData.save["settings"]["muted"] = not bool(GameData.save["settings"]["muted"])
+		GameData.persist()
+		_update_hud()
+	)
+	tr.add_child(hud_mute_btn)
+
+	var rst := Button.new(); rst.text = "↻"
+	UiTheme.style_button(rst, Color(0.06, 0.10, 0.18, 0.86), Color(1, 1, 1, 0.25), Color.WHITE, 18, 10)
+	rst.pressed.connect(_start_race)
+	tr.add_child(rst)
+
+	var pause_b := Button.new(); pause_b.text = "❚❚"
+	UiTheme.style_button(pause_b, Color(0.06, 0.10, 0.18, 0.86), Color(1, 1, 1, 0.25), Color.WHITE, 16, 10)
+	pause_b.pressed.connect(func(): _set_phase(Phase.PAUSED))
+	tr.add_child(pause_b)
+
+	# Bottom-Left: BRAKE Multi-Touch Pedal
+	var brake_btn := Button.new(); brake_btn.text = "فرامل"
+	brake_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	brake_btn.offset_left = 22; brake_btn.offset_bottom = -20; brake_btn.offset_right = 158; brake_btn.offset_top = -132
+	UiTheme.style_button(brake_btn, Color(0.10, 0.14, 0.22, 0.88), Color(0.95, 0.32, 0.36, 0.85), Color.WHITE, 22, 18)
+	brake_btn.button_down.connect(func(): _touch_brake = true)
+	brake_btn.button_up.connect(func(): _touch_brake = false)
+	hud_panel.add_child(brake_btn)
+
+	# Bottom-Center: Digital 3D Speedometer (LTR numeric direction)
+	var sp_p := UiTheme.make_panel(Color(0.04, 0.08, 0.14, 0.85), Color(0.28, 0.78, 0.98, 0.5), 18, 10)
+	sp_p.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	sp_p.offset_left = -96; sp_p.offset_right = 96; sp_p.offset_bottom = -20; sp_p.offset_top = -88
+	hud_speed_lbl = UiTheme.make_label("0 KM/H", 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	hud_speed_lbl.text_direction = Control.TEXT_DIRECTION_LTR
+	sp_p.add_child(hud_speed_lbl)
+	hud_panel.add_child(sp_p)
+
+	# Bottom-Right: NITRO + GAS Multi-Touch Pedals
+	var nitro_btn := Button.new(); nitro_btn.text = "⚡ نيترو"
+	nitro_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	nitro_btn.offset_right = -172; nitro_btn.offset_left = -286; nitro_btn.offset_bottom = -20; nitro_btn.offset_top = -114
+	UiTheme.style_button(nitro_btn, Color(0.06, 0.34, 0.56, 0.90), Color(0.25, 0.86, 1.0, 0.9), Color.WHITE, 18, 16)
+	nitro_btn.button_down.connect(func(): _touch_nitro = true)
+	nitro_btn.button_up.connect(func(): _touch_nitro = false)
+	hud_panel.add_child(nitro_btn)
+
+	hud_nitro_bar = ProgressBar.new()
+	hud_nitro_bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	hud_nitro_bar.offset_right = -182; hud_nitro_bar.offset_left = -276; hud_nitro_bar.offset_bottom = -28; hud_nitro_bar.offset_top = -38
+	hud_nitro_bar.show_percentage = false
+	hud_nitro_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_panel.add_child(hud_nitro_bar)
+
+	var gas_btn := Button.new(); gas_btn.text = "بنزين"
+	gas_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	gas_btn.offset_right = -22; gas_btn.offset_left = -158; gas_btn.offset_bottom = -20; gas_btn.offset_top = -132
+	UiTheme.style_button(gas_btn, Color(0.08, 0.64, 0.44, 0.92), Color(0.32, 0.98, 0.72, 0.95), Color(0.02, 0.08, 0.06), 22, 18)
+	gas_btn.button_down.connect(func(): _touch_gas = true)
+	gas_btn.button_up.connect(func(): _touch_gas = false)
+	hud_panel.add_child(gas_btn)
+
+func _update_hud() -> void:
+	var fuel_pct := int(round((sim.fuel / maxf(1.0, sim.max_fuel)) * 100.0))
+	hud_fuel_lbl.text = "وقود %d%%" % fuel_pct
+	hud_fuel_bar.value = fuel_pct
+	var b: Dictionary = GameData.BIOMES[GameData.save["selected_biome"]]
+	var st_len := int(b["stage_length"])
+	hud_dist_lbl.text = ("%dm / %dm" % [sim.distance_m, st_len]) if terrain.has_finish else ("%dm" % sim.distance_m)
+	hud_coins_lbl.text = "● +%d" % sim.run_coins
+	hud_stage_bar.value = clampf(float(sim.distance_m) / maxf(1.0, float(st_len)) * 100.0, 0.0, 100.0)
+	hud_stage_lbl.text = ("مخاطر · " if String(GameData.save["selected_mode"]) == "hazards" else "") + String(b["name"])
+
+	var v: Dictionary = GameData.VEHICLES[GameData.save["selected_vehicle"]]
+	var p_name := String(v["perk_name"])
+	hud_perk_lbl.text = ("★ " + p_name + " ×" + str(sim.rollcage_charges)) if sim.rollcage_charges > 0 else ("★ " + p_name)
+
+	(hud_rival_lbl.get_parent() as Control).visible = sim.rival_active
+	if sim.rival_active:
+		var delta := int(round(sim.pos.x - sim.rival_x))
+		hud_rival_lbl.text = "المنافس " + ("+" if delta >= 0 else "") + str(delta) + "m"
+
+	(hud_combo_lbl.get_parent() as Control).visible = sim.combo_mult >= 2
+	if sim.combo_mult >= 2:
+		hud_combo_lbl.text = "×" + str(sim.combo_mult) + " كومبو"
+
+	(hud_time_lbl.get_parent() as Control).visible = (String(GameData.save["selected_mode"]) == "time_attack")
+	if String(GameData.save["selected_mode"]) == "time_attack":
+		hud_time_lbl.text = "%.1fs" % sim.time_remaining
+
+	(hud_hazard_lbl.get_parent() as Control).visible = not sim.hazard_alert.is_empty()
+	if not sim.hazard_alert.is_empty():
+		hud_hazard_lbl.text = "⚠ " + sim.hazard_alert
+
+	hud_stunt_box.visible = not sim.stunt_banner_title.is_empty()
+	if hud_stunt_box.visible:
+		hud_stunt_title.text = sim.stunt_banner_title
+		hud_stunt_sub.text = sim.stunt_banner_sub
+
+	var spd := int(round(sim.speed_kmh))
+	hud_speed_lbl.text = str(spd) + " KM/H"
+	hud_speed_lbl.add_theme_color_override("font_color", Color(0.32, 0.90, 1.0) if (sim.nitro_active or spd >= 135) else (Color(1.0, 0.82, 0.24) if spd >= 85 else Color.WHITE))
+	hud_nitro_bar.value = sim.nitro_charge * 100.0
+
+	var cam_labels := ["جانبية 3D 🎥", "خلفية 3D 🎥", "قمرة 3D 🎥"]
+	hud_cam_btn.text = cam_labels[camera_mode]
+	hud_mute_btn.text = "🔇" if bool(GameData.save["settings"]["muted"]) else "🔊"
+
+# Automated Visual Verification Pass (runs only when --capture CLI arg is passed)
+func _run_visual_capture_suite() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# 1. Baghdad 3D Title Screen
+	GameData.save["selected_biome"] = "baghdad"
+	GameData.save["selected_vehicle"] = "cyber_gt"
+	GameData.save["selected_mode"] = "hazards"
+	_rebuild_scene_for_selection()
+	_set_phase(Phase.TITLE)
+	for _i in range(6): await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_title_baghdad.png")
+
+	# 2. Interactive 360° 3D Garage Showroom (Titan 6x6 with 6 real 3D wheels!)
+	GameData.save["selected_vehicle"] = "titan_6x6"
+	_rebuild_scene_for_selection()
+	_garage_yaw = 0.65
+	_garage_pitch = 0.26
+	_set_phase(Phase.GARAGE)
+	for _i in range(8): await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_garage_titan6x6.png")
+
+	# 3. Live 3D Hazards Race in Tokyo with Cyber GT + Nitro + Rival!
+	GameData.save["selected_biome"] = "tokyo"
+	GameData.save["selected_vehicle"] = "cyber_gt"
+	GameData.save["selected_mode"] = "hazards"
+	camera_mode = 0
+	_start_race()
+	in_gas = true; in_nitro = true
+	for _i in range(45): await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_race_tokyo_side.png")
+
+	# 4. Dynamic 3D Chase Camera view!
+	camera_mode = 1
+	for _i in range(18): await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_race_tokyo_chase.png")
+
+	print("GODOT_CAPTURE_OK")
+	get_tree().quit()

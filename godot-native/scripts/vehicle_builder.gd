@@ -1,0 +1,405 @@
+class_name VehicleBuilder
+extends RefCounted
+
+# Builds true PBR multi-part 3D vehicles used identically in BOTH the 360° 3D Garage Showroom
+# and live 3D Racing (player & AI Rival).
+
+static func _make_mat(col: Color, metallic := 0.45, roughness := 0.28, emission := Color.BLACK, emission_e := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.metallic = metallic
+	m.roughness = roughness
+	if emission_e > 0.01:
+		m.emission_enabled = true
+		m.emission = emission
+		m.emission_energy_multiplier = emission_e
+	return m
+
+static func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, rot_deg := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+static func _add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg := Vector3.ZERO, segs := 16) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = segs
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+static func _add_sphere(parent: Node3D, r: float, pos: Vector3, mat: Material, scale_v := Vector3.ONE) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	sm.radial_segments = 14
+	sm.rings = 8
+	mi.mesh = sm
+	mi.material_override = mat
+	mi.position = pos
+	mi.scale = scale_v
+	parent.add_child(mi)
+	return mi
+
+static func _add_extruded_profile(parent: Node3D, pts: Array, half_w_bot: float, half_w_top: float, mat: Material) -> MeshInstance3D:
+	# Extrudes a sculpted 2D side silhouette (x, y) into a tapered 3D car body mesh!
+	var n := pts.size()
+	var min_y := 999.0
+	var max_y := -999.0
+	for p in pts:
+		min_y = minf(min_y, p.y)
+		max_y = maxf(max_y, p.y)
+	var span_y := maxf(0.001, max_y - min_y)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var right_pts: Array[Vector3] = []
+	var left_pts: Array[Vector3] = []
+	var cx := 0.0
+	var cy := 0.0
+	for p in pts:
+		var t := clampf((p.y - min_y) / span_y, 0.0, 1.0)
+		var hw := lerpf(half_w_bot, half_w_top, t)
+		right_pts.append(Vector3(p.x, p.y, hw))
+		left_pts.append(Vector3(p.x, p.y, -hw))
+		cx += p.x
+		cy += p.y
+	cx /= float(n)
+	cy /= float(n)
+	var avg_hw := (half_w_bot + half_w_top) * 0.5
+	var center_r := Vector3(cx, cy, avg_hw)
+	var center_l := Vector3(cx, cy, -avg_hw)
+
+	# Right & Left side flanks (fan from centroid)
+	for i in range(n):
+		var nxt := (i + 1) % n
+		st.add_vertex(center_r)
+		st.add_vertex(right_pts[nxt])
+		st.add_vertex(right_pts[i])
+
+		st.add_vertex(center_l)
+		st.add_vertex(left_pts[i])
+		st.add_vertex(left_pts[nxt])
+
+		# Perimeter wrap quad (hood, windshield, roof, trunk, undertray)
+		var a := right_pts[i]
+		var b := right_pts[nxt]
+		var c := left_pts[nxt]
+		var d := left_pts[i]
+		st.add_vertex(a)
+		st.add_vertex(b)
+		st.add_vertex(c)
+		st.add_vertex(a)
+		st.add_vertex(c)
+		st.add_vertex(d)
+
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+static func _build_wheel_assembly(radius: float, width: float, rim_col: Color, accent_col: Color) -> Node3D:
+	var root := Node3D.new()
+	var tire_mat := _make_mat(Color(0.09, 0.10, 0.13), 0.1, 0.85)
+	var rim_mat := _make_mat(rim_col, 0.82, 0.22)
+	var spoke_mat := _make_mat(accent_col, 0.65, 0.25)
+	var hub_mat := _make_mat(Color(0.18, 0.22, 0.28), 0.7, 0.3)
+
+	# Main thick rubber tire cylinder (rotated along Z axis)
+	_add_cyl(root, radius, radius, width, Vector3.ZERO, tire_mat, Vector3(90, 0, 0), 18)
+	# Alloy dish rim
+	_add_cyl(root, radius * 0.60, radius * 0.60, width * 1.04, Vector3.ZERO, rim_mat, Vector3(90, 0, 0), 14)
+	# Center lug hub
+	_add_cyl(root, radius * 0.24, radius * 0.24, width * 1.12, Vector3.ZERO, hub_mat, Vector3(90, 0, 0), 10)
+	# 3 crossed accent spokes visible from both sides while spinning
+	for i in range(3):
+		_add_box(root, Vector3(radius * 1.08, radius * 0.15, width * 1.08), Vector3.ZERO, spoke_mat, Vector3(0, 0, i * 60.0))
+	return root
+
+static func build_vehicle_3d(vehicle_id: String, skin_id: String, gadget_id: String, is_rival := false) -> Dictionary:
+	var root := Node3D.new()
+	var body_pivot := Node3D.new()
+	body_pivot.name = "BodyPivot"
+	root.add_child(body_pivot)
+
+	var cfg: Dictionary = GameData.VEHICLES.get(vehicle_id, GameData.VEHICLES["buggy"])
+	var cols: Dictionary = GameData.apply_skin_colors(vehicle_id, skin_id)
+	var c_primary: Color = Color(0.86, 0.10, 0.28) if is_rival else cols["primary"]
+	var c_secondary: Color = Color(0.14, 0.08, 0.18) if is_rival else cols["secondary"]
+	var c_accent: Color = Color(1.0, 0.76, 0.14) if is_rival else cols["accent"]
+
+	var mat_body := _make_mat(c_primary, 0.58, 0.22)
+	var mat_trim := _make_mat(c_secondary, 0.35, 0.45)
+	var mat_accent := _make_mat(c_accent, 0.55, 0.24, c_accent, 0.18 if vehicle_id == "cyber_gt" else 0.0)
+	var mat_glass := _make_mat(Color(0.08, 0.22, 0.38, 0.92), 0.72, 0.08, Color(0.18, 0.58, 0.88), 0.22)
+	var mat_chrome := _make_mat(Color(0.82, 0.86, 0.92), 0.9, 0.15)
+	var mat_headlight := _make_mat(Color(1.0, 0.97, 0.82), 0.1, 0.1, Color(1.0, 0.94, 0.65), 2.8)
+	var mat_cyber_led := _make_mat(Color(0.45, 0.92, 1.0), 0.1, 0.1, Color(0.22, 0.82, 1.0), 3.2)
+	var mat_taillight := _make_mat(Color(1.0, 0.22, 0.22), 0.1, 0.1, Color(1.0, 0.14, 0.18), 2.6)
+	var mat_spring := _make_mat(Color(0.95, 0.22, 0.18), 0.5, 0.3)
+
+	var axle_xs: Array[float] = [-1.2, 1.2]
+	var track_z := 0.92
+	var wheel_r := float(cfg["wheel_r"])
+	var tire_w := 0.42
+	var body_y := 0.0
+	var gadget_pos := Vector3(-1.15, 0.85, 0.0)
+	var exhaust_pos := Vector3(-1.85, 0.42, 0.0)
+
+	match vehicle_id:
+		"buggy":
+			axle_xs = [-1.22, 1.22]
+			track_z = 0.95
+			tire_w = 0.42
+			body_y = 0.22
+			gadget_pos = Vector3(-1.05, 0.92, 0.0)
+			exhaust_pos = Vector3(-1.82, 0.55, 0.0)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-1.62, 0.25), Vector2(-1.40, 0.02), Vector2(1.42, 0.02),
+				Vector2(1.78, 0.24), Vector2(1.62, 0.50), Vector2(0.75, 0.62),
+				Vector2(-0.85, 0.58), Vector2(-1.55, 0.72)
+			], 0.68, 0.56, mat_body)
+			_add_box(body_pivot, Vector3(1.15, 0.06, 0.36), Vector3(0.68, 0.60, 0), mat_accent)
+			# Open tubular 3D rollcage
+			for side: float in [-1.0, 1.0]:
+				var z: float = side * 0.50
+				_add_cyl(body_pivot, 0.045, 0.045, 0.92, Vector3(0.42, 0.92, z), mat_trim, Vector3(0, 0, 32), 8)
+				_add_cyl(body_pivot, 0.045, 0.045, 0.96, Vector3(-0.34, 1.24, z * 0.9), mat_trim, Vector3(0, 0, 90), 8)
+				_add_cyl(body_pivot, 0.045, 0.045, 0.85, Vector3(-1.05, 0.94, z), mat_trim, Vector3(0, 0, -35), 8)
+			_add_cyl(body_pivot, 0.045, 0.045, 0.95, Vector3(0.08, 1.24, 0), mat_trim, Vector3(90, 0, 0), 8)
+			_add_cyl(body_pivot, 0.045, 0.045, 0.95, Vector3(-0.78, 1.24, 0), mat_trim, Vector3(90, 0, 0), 8)
+			# Roof rally lightbar + front lamps + twin exhausts
+			_add_box(body_pivot, Vector3(0.14, 0.14, 0.76), Vector3(0.12, 1.35, 0), mat_headlight)
+			_add_box(body_pivot, Vector3(0.12, 0.18, 0.24), Vector3(1.74, 0.36, 0.36), mat_headlight)
+			_add_box(body_pivot, Vector3(0.12, 0.18, 0.24), Vector3(1.74, 0.36, -0.36), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.16, 0.24), Vector3(-1.62, 0.48, 0.34), mat_taillight)
+			_add_box(body_pivot, Vector3(0.10, 0.16, 0.24), Vector3(-1.62, 0.48, -0.34), mat_taillight)
+			_add_cyl(body_pivot, 0.06, 0.07, 0.55, Vector3(-1.68, 0.54, 0.28), mat_chrome, Vector3(0, 0, 76), 10)
+			_add_cyl(body_pivot, 0.06, 0.07, 0.55, Vector3(-1.68, 0.54, -0.28), mat_chrome, Vector3(0, 0, 76), 10)
+
+		"rally":
+			axle_xs = [-1.28, 1.30]
+			track_z = 0.92
+			tire_w = 0.40
+			body_y = 0.18
+			gadget_pos = Vector3(-1.05, 1.04, 0.0)
+			exhaust_pos = Vector3(-1.95, 0.34, 0.0)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-1.82, 0.24), Vector2(-1.68, 0.0), Vector2(1.66, 0.0),
+				Vector2(1.90, 0.20), Vector2(1.82, 0.58), Vector2(0.88, 0.68),
+				Vector2(-1.74, 0.72), Vector2(-1.84, 0.52)
+			], 0.80, 0.74, mat_body)
+			# Tapered rally cabin glass + roof scoop
+			_add_extruded_profile(body_pivot, [
+				Vector2(-1.12, 0.66), Vector2(0.86, 0.64), Vector2(0.28, 1.24), Vector2(-0.78, 1.24)
+			], 0.70, 0.52, mat_glass)
+			_add_box(body_pivot, Vector3(1.06, 0.08, 1.04), Vector3(-0.25, 1.25, 0), mat_body)
+			_add_box(body_pivot, Vector3(0.36, 0.12, 0.34), Vector3(0.0, 1.33, 0), mat_accent)
+			# Hood turbo scoop + side livery + WRC rear wing
+			_add_box(body_pivot, Vector3(0.46, 0.10, 0.48), Vector3(1.18, 0.68, 0), mat_trim)
+			_add_box(body_pivot, Vector3(2.40, 0.18, 1.62), Vector3(0.0, 0.36, 0), mat_accent)
+			_add_box(body_pivot, Vector3(0.38, 0.08, 1.54), Vector3(-1.68, 1.14, 0), mat_accent)
+			_add_box(body_pivot, Vector3(0.18, 0.46, 0.08), Vector3(-1.64, 0.90, 0.54), mat_trim)
+			_add_box(body_pivot, Vector3(0.18, 0.46, 0.08), Vector3(-1.64, 0.90, -0.54), mat_trim)
+			_add_box(body_pivot, Vector3(0.10, 0.16, 0.30), Vector3(1.88, 0.42, 0.46), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.16, 0.30), Vector3(1.88, 0.42, -0.46), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.16, 0.34), Vector3(-1.84, 0.48, 0.46), mat_taillight)
+			_add_box(body_pivot, Vector3(0.10, 0.16, 0.34), Vector3(-1.84, 0.48, -0.46), mat_taillight)
+
+		"monster":
+			axle_xs = [-1.38, 1.38]
+			track_z = 1.15
+			tire_w = 0.64
+			body_y = 0.68
+			gadget_pos = Vector3(-1.05, 1.32, 0.0)
+			exhaust_pos = Vector3(-1.95, 0.72, 0.0)
+			# Heavy subframe + red lifted coil shocks
+			_add_box(body_pivot, Vector3(2.8, 0.24, 0.80), Vector3(0, 0.15, 0), mat_trim)
+			for ax in axle_xs:
+				for side in [-1.0, 1.0]:
+					_add_cyl(body_pivot, 0.08, 0.08, 0.72, Vector3(ax * 0.9, 0.05, side * 0.68), mat_spring, Vector3(0, 0, 0), 8)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-1.86, 0.42), Vector2(1.78, 0.42), Vector2(1.86, 0.68),
+				Vector2(1.72, 0.94), Vector2(-1.82, 0.96)
+			], 0.86, 0.80, mat_body)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-0.42, 0.94), Vector2(0.76, 0.94), Vector2(0.38, 1.56), Vector2(-0.38, 1.56)
+			], 0.76, 0.62, mat_glass)
+			_add_box(body_pivot, Vector3(0.80, 0.09, 1.24), Vector3(0.0, 1.58, 0), mat_body)
+			# Chrome bullbar + roof floodlights
+			_add_box(body_pivot, Vector3(0.22, 0.42, 1.36), Vector3(1.94, 0.64, 0), mat_chrome)
+			_add_box(body_pivot, Vector3(0.16, 0.16, 0.96), Vector3(-0.62, 1.62, 0), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.18, 0.30), Vector3(1.86, 0.78, 0.48), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.18, 0.30), Vector3(1.86, 0.78, -0.48), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.22, 0.26), Vector3(-1.86, 0.74, 0.52), mat_taillight)
+			_add_box(body_pivot, Vector3(0.10, 0.22, 0.26), Vector3(-1.86, 0.74, -0.52), mat_taillight)
+
+		"cyber_gt":
+			axle_xs = [-1.36, 1.40]
+			track_z = 0.98
+			tire_w = 0.46
+			body_y = 0.12
+			gadget_pos = Vector3(-1.18, 0.84, 0.0)
+			exhaust_pos = Vector3(-2.08, 0.36, 0.0)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-2.02, 0.18), Vector2(-1.80, -0.02), Vector2(1.82, -0.02),
+				Vector2(2.08, 0.16), Vector2(1.88, 0.42), Vector2(0.95, 0.60),
+				Vector2(-0.96, 0.68), Vector2(-1.90, 0.64)
+			], 0.88, 0.78, mat_body)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-1.02, 0.60), Vector2(0.92, 0.54), Vector2(0.16, 1.08), Vector2(-0.66, 1.05)
+			], 0.64, 0.42, mat_glass)
+			# Neon cyberpunk side blades + swan-neck carbon wing + full-width cyan/crimson lightbars
+			_add_box(body_pivot, Vector3(2.1, 0.09, 1.80), Vector3(0.0, 0.24, 0), mat_accent)
+			_add_box(body_pivot, Vector3(0.44, 0.07, 1.78), Vector3(-1.78, 1.04, 0), mat_trim)
+			_add_box(body_pivot, Vector3(0.46, 0.24, 0.06), Vector3(-1.78, 1.04, 0.89), mat_accent)
+			_add_box(body_pivot, Vector3(0.46, 0.24, 0.06), Vector3(-1.78, 1.04, -0.89), mat_accent)
+			_add_box(body_pivot, Vector3(0.16, 0.42, 0.08), Vector3(-1.68, 0.82, 0.42), mat_trim)
+			_add_box(body_pivot, Vector3(0.16, 0.42, 0.08), Vector3(-1.68, 0.82, -0.42), mat_trim)
+			_add_box(body_pivot, Vector3(0.10, 0.10, 1.44), Vector3(2.02, 0.28, 0), mat_cyber_led)
+			_add_box(body_pivot, Vector3(0.10, 0.12, 1.52), Vector3(-1.98, 0.48, 0), mat_taillight)
+
+		"titan_6x6":
+			# 6-WHEEL ARMORED EXPEDITION TITAN (3 FULL AXLES!)
+			axle_xs = [-1.62, -0.52, 1.48]
+			track_z = 1.08
+			tire_w = 0.52
+			body_y = 0.42
+			gadget_pos = Vector3(-1.10, 1.46, 0.0)
+			exhaust_pos = Vector3(-2.22, 0.65, 0.0)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-2.16, 0.34), Vector2(-1.94, 0.14), Vector2(1.86, 0.14),
+				Vector2(2.12, 0.42), Vector2(1.98, 0.82), Vector2(0.96, 0.94), Vector2(-2.08, 0.98)
+			], 0.90, 0.82, mat_body)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-2.02, 0.96), Vector2(1.12, 0.92), Vector2(0.64, 1.56), Vector2(-1.86, 1.56)
+			], 0.80, 0.66, mat_trim)
+			# Armored slit windshield + accent armor plates + twin chrome vertical stacks + amber beacon
+			_add_box(body_pivot, Vector3(0.28, 0.28, 1.24), Vector3(0.92, 1.24, 0), mat_glass)
+			_add_box(body_pivot, Vector3(2.6, 0.26, 1.84), Vector3(-0.48, 0.64, 0), mat_accent)
+			_add_box(body_pivot, Vector3(0.26, 0.46, 1.54), Vector3(2.16, 0.48, 0), mat_trim)
+			_add_cyl(body_pivot, 0.075, 0.075, 1.15, Vector3(-0.18, 1.38, 0.78), mat_chrome, Vector3.ZERO, 10)
+			_add_cyl(body_pivot, 0.075, 0.075, 1.15, Vector3(-0.18, 1.38, -0.78), mat_chrome, Vector3.ZERO, 10)
+			_add_box(body_pivot, Vector3(0.20, 0.14, 1.04), Vector3(0.38, 1.66, 0), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.18, 0.30), Vector3(2.08, 0.68, 0.50), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.18, 0.30), Vector3(2.08, 0.68, -0.50), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.22, 0.30), Vector3(-2.14, 0.68, 0.50), mat_taillight)
+			_add_box(body_pivot, Vector3(0.10, 0.22, 0.30), Vector3(-2.14, 0.68, -0.50), mat_taillight)
+
+		"desert_beast":
+			axle_xs = [-1.40, 1.44]
+			track_z = 1.06
+			tire_w = 0.56
+			body_y = 0.44
+			gadget_pos = Vector3(-1.05, 1.24, 0.0)
+			exhaust_pos = Vector3(-2.02, 0.58, 0.0)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-1.96, 0.32), Vector2(-1.76, 0.10), Vector2(1.74, 0.10),
+				Vector2(2.02, 0.36), Vector2(1.88, 0.78), Vector2(0.80, 0.90), Vector2(-1.88, 0.90)
+			], 0.88, 0.80, mat_body)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-0.88, 0.88), Vector2(0.82, 0.88), Vector2(0.32, 1.48), Vector2(-0.56, 1.48)
+			], 0.74, 0.56, mat_glass)
+			_add_box(body_pivot, Vector3(0.92, 0.08, 1.12), Vector3(-0.12, 1.50, 0), mat_body)
+			_add_box(body_pivot, Vector3(2.75, 0.20, 1.80), Vector3(0.12, 0.54, 0), mat_accent)
+			_add_box(body_pivot, Vector3(0.22, 0.38, 1.38), Vector3(2.06, 0.42, 0), mat_accent)
+			_add_box(body_pivot, Vector3(0.16, 0.14, 0.94), Vector3(0.24, 1.58, 0), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.18, 0.30), Vector3(1.96, 0.62, 0.48), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.18, 0.30), Vector3(1.96, 0.62, -0.48), mat_headlight)
+			_add_box(body_pivot, Vector3(0.10, 0.20, 0.30), Vector3(-1.94, 0.62, 0.48), mat_taillight)
+			_add_box(body_pivot, Vector3(0.10, 0.20, 0.30), Vector3(-1.94, 0.62, -0.48), mat_taillight)
+
+		_: # peak_rocket
+			axle_xs = [-1.42, 1.54]
+			track_z = 0.98
+			tire_w = 0.44
+			body_y = 0.18
+			gadget_pos = Vector3(-0.95, 0.92, 0.0)
+			exhaust_pos = Vector3(-2.30, 0.46, 0.0)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-2.12, 0.22), Vector2(-1.86, 0.02), Vector2(1.80, 0.02),
+				Vector2(2.38, 0.20), Vector2(1.95, 0.48), Vector2(0.80, 0.68),
+				Vector2(-1.24, 0.78), Vector2(-2.12, 0.72)
+			], 0.78, 0.56, mat_body)
+			_add_extruded_profile(body_pivot, [
+				Vector2(-0.68, 0.66), Vector2(1.02, 0.58), Vector2(0.24, 1.16), Vector2(-0.42, 1.12)
+			], 0.52, 0.30, mat_glass)
+			# Swept delta tail fin & glowing plasma jet thruster
+			_add_extruded_profile(body_pivot, [
+				Vector2(-2.06, 0.70), Vector2(-1.12, 0.72), Vector2(-1.76, 1.54), Vector2(-2.18, 1.50)
+			], 0.08, 0.05, mat_accent)
+			_add_box(body_pivot, Vector3(0.75, 0.09, 1.96), Vector3(-1.54, 0.44, 0), mat_trim)
+			_add_cyl(body_pivot, 0.28, 0.36, 0.42, Vector3(-2.18, 0.46, 0), mat_trim, Vector3(0, 0, 90), 14)
+			_add_cyl(body_pivot, 0.22, 0.22, 0.14, Vector3(-2.36, 0.46, 0), mat_cyber_led, Vector3(0, 0, 90), 12)
+			_add_box(body_pivot, Vector3(0.14, 0.12, 0.52), Vector3(2.20, 0.28, 0), mat_headlight)
+
+	body_pivot.position.y = body_y
+
+	# Expressive 3D Anime Driver Helmet + Glowing Visor + Flowing 3D Scarf (for open/cockpit vehicles)
+	var helmet_y := 0.94 if vehicle_id in ["buggy", "cyber_gt", "peak_rocket"] else 1.24
+	var helmet_pos := Vector3(-0.18, helmet_y, 0.0)
+	_add_sphere(body_pivot, 0.22, helmet_pos, mat_accent)
+	_add_box(body_pivot, Vector3(0.22, 0.11, 0.30), helmet_pos + Vector3(0.12, 0.02, 0), mat_cyber_led)
+	var scarf_nodes: Array[Node3D] = []
+	var mat_scarf := _make_mat(Color(0.96, 0.20, 0.26), 0.1, 0.6)
+	for s in range(4):
+		var seg := _add_box(body_pivot, Vector3(0.32 - s * 0.04, 0.06, 0.16 - s * 0.02), helmet_pos + Vector3(-0.24 - s * 0.24, -0.10, 0), mat_scarf)
+		scarf_nodes.append(seg)
+
+	# Equipped 3D Gadget Visual
+	if gadget_id == "nitro":
+		var mat_n2o := _make_mat(Color(0.06, 0.62, 0.96), 0.72, 0.18, Color(0.16, 0.74, 1.0), 0.55)
+		_add_cyl(body_pivot, 0.13, 0.13, 0.58, gadget_pos + Vector3(0, 0.12, 0.26), mat_n2o, Vector3(0, 0, 90), 10)
+		_add_cyl(body_pivot, 0.13, 0.13, 0.58, gadget_pos + Vector3(0, 0.12, -0.26), mat_n2o, Vector3(0, 0, 90), 10)
+	elif gadget_id == "magnet":
+		var mat_mag := _make_mat(Color(0.94, 0.26, 0.58), 0.65, 0.2, Color(0.98, 0.35, 0.65), 0.85)
+		_add_cyl(body_pivot, 0.22, 0.22, 0.28, gadget_pos + Vector3(0, 0.20, 0), mat_mag, Vector3.ZERO, 12)
+	elif gadget_id == "glider":
+		var mat_wing := _make_mat(Color(0.96, 0.64, 0.10), 0.45, 0.28)
+		_add_box(body_pivot, Vector3(0.55, 0.07, 2.55), gadget_pos + Vector3(0.18, 0.42, 0), mat_wing)
+
+	# Dynamic Glowing 3D Nitro Afterburner Flame Cone (scaled live during nitro!)
+	var nitro_flame := Node3D.new()
+	nitro_flame.name = "NitroFlame"
+	nitro_flame.position = exhaust_pos
+	var mat_flame_out := _make_mat(Color(0.16, 0.78, 1.0), 0.0, 0.1, Color(0.18, 0.82, 1.0), 4.0)
+	var mat_flame_in := _make_mat(Color(1.0, 0.96, 0.78), 0.0, 0.1, Color(1.0, 0.92, 0.62), 5.0)
+	_add_cyl(nitro_flame, 0.02, 0.28, 1.65, Vector3(-0.82, 0, 0), mat_flame_out, Vector3(0, 0, 90), 10)
+	_add_cyl(nitro_flame, 0.01, 0.15, 1.05, Vector3(-0.52, 0, 0), mat_flame_in, Vector3(0, 0, 90), 8)
+	nitro_flame.visible = false
+	body_pivot.add_child(nitro_flame)
+
+	# 4 or 6 Spinning 3D Wheels (Titan 6x6 gets ALL 6 REAL 3D WHEELS!)
+	var wheel_nodes: Array[Node3D] = []
+	for ax in axle_xs:
+		for side in [1.0, -1.0]:
+			var w := _build_wheel_assembly(wheel_r, tire_w, Color(0.84, 0.88, 0.94), c_accent)
+			w.position = Vector3(ax, wheel_r, side * track_z)
+			root.add_child(w)
+			wheel_nodes.append(w)
+
+	return {
+		"root": root,
+		"body_pivot": body_pivot,
+		"wheels": wheel_nodes,
+		"wheel_r": wheel_r,
+		"base_body_y": body_y,
+		"nitro_flame": nitro_flame,
+		"scarf_nodes": scarf_nodes,
+	}

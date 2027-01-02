@@ -40,7 +40,7 @@ var _next_landmark_x := 12.0
 var _finish_spawned := false
 
 # Cached PBR & Shader materials per biome
-var _mat_road: StandardMaterial3D
+var _mat_road: Material
 var _mat_verge: StandardMaterial3D
 var _mat_cliff: StandardMaterial3D
 var _mat_mountain: ShaderMaterial
@@ -59,6 +59,12 @@ var _mat_foliage_a: StandardMaterial3D
 var _mat_foliage_b: StandardMaterial3D
 var _mat_bark: StandardMaterial3D
 
+# Wind-animated sculpted trees & cached .obj meshes
+var _sway_trees: Array[Dictionary] = []
+var _mesh_pine_tier: Mesh
+var _mesh_palm_frond: Mesh
+var _mesh_mosque_dome: Mesh
+
 const SHADER_MOUNTAIN := preload("res://shaders/mountain_range.gdshader")
 const SHADER_WATER := preload("res://shaders/river_water.gdshader")
 
@@ -70,6 +76,11 @@ func setup(b_id: String, mode: String) -> void:
 	stage_length = float(b["stage_length"])
 	has_finish = (mode == "stages" or mode == "hazards")
 	roughness = float(b["roughness"])
+
+	if _mesh_pine_tier == null:
+		_mesh_pine_tier = load("res://assets/models/pine_tier_organic.obj") as Mesh
+		_mesh_palm_frond = load("res://assets/models/palm_frond_arched.obj") as Mesh
+		_mesh_mosque_dome = load("res://assets/models/mosque_dome_ribbed.obj") as Mesh
 
 	_mat_road = PbrMaterials.get_road_material(b_id)
 	_mat_verge = PbrMaterials.get_verge_material(b_id)
@@ -191,6 +202,7 @@ func clear_world() -> void:
 	rivers.clear()
 	boulders.clear()
 	lava_geysers.clear()
+	_sway_trees.clear()
 
 func _std_mat(col: Color, met := 0.1, rough := 0.8, em := Color.BLACK, em_e := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -491,19 +503,22 @@ func _build_background_landscape_chunk(x0: float, x1: float) -> void:
 	add_child(mi_r)
 
 func _spawn_hazards_in_range(x0: float, x1: float) -> void:
-	var is_haz := (game_mode == "hazards")
-	var spacing := 52.0 if is_haz else 95.0
+	# STRICT MODE SEPARATION: Extreme Hazards spawn ONLY in "hazards" mode!
+	# Stages ("stages"), Endless, and Time Attack remain clean, pure mountain racing.
+	if game_mode != "hazards":
+		return
+	var spacing := 48.0
 	while _next_hazard_x < x1:
 		var hx := _next_hazard_x
-		_next_hazard_x += spacing + fmod(hx * 7.3, 18.0)
-		if hx < 50.0 or (has_finish and hx > stage_length - 48.0):
+		_next_hazard_x += spacing + fmod(hx * 7.3, 16.0)
+		if hx < 46.0 or (has_finish and hx > stage_length - 48.0):
 			continue
 		var kind_idx := int(hx / 45.0) % 4
 		if kind_idx == 0:
 			var span := 18.0
 			var y0 := get_ground_y(hx)
 			var y1 := get_ground_y(hx + span)
-			var collapsing := is_haz or (int(hx) % 2 == 0)
+			var collapsing := true
 			var plank_count := 8
 			var planks: Array = []
 			var br_node := Node3D.new()
@@ -563,25 +578,24 @@ func _spawn_hazards_in_range(x0: float, x1: float) -> void:
 				"vx": -4.8, "vy": 0.0, "active": false, "hit": false, "node": b_node
 			})
 		else:
-			if is_haz or biome_id == "volcano":
-				var gy := get_ground_y(hx)
-				var g_root := Node3D.new()
-				g_root.position = Vector3(hx, gy, 0)
-				add_child(g_root)
-				var vent := MeshInstance3D.new()
-				var cm := CylinderMesh.new()
-				cm.top_radius = 0.55; cm.bottom_radius = 1.35; cm.height = 0.80; cm.radial_segments = 8
-				vent.mesh = cm; vent.material_override = _mat_boulder; vent.position.y = 0.36
-				g_root.add_child(vent)
-				var plume := MeshInstance3D.new()
-				var pm := CylinderMesh.new()
-				pm.top_radius = 0.28; pm.bottom_radius = 0.65; pm.height = 5.4; pm.radial_segments = 10
-				plume.mesh = pm; plume.material_override = _mat_lava; plume.position.y = 2.8; plume.visible = false
-				g_root.add_child(plume)
-				lava_geysers.append({
-					"x": hx, "y": gy, "phase": fmod(hx * 0.17, 4.0), "erupting": false,
-					"hit_cd": 0.0, "plume": plume, "root": g_root
-				})
+			var gy := get_ground_y(hx)
+			var g_root := Node3D.new()
+			g_root.position = Vector3(hx, gy, 0)
+			add_child(g_root)
+			var vent := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.55; cm.bottom_radius = 1.35; cm.height = 0.80; cm.radial_segments = 8
+			vent.mesh = cm; vent.material_override = _mat_boulder; vent.position.y = 0.36
+			g_root.add_child(vent)
+			var plume := MeshInstance3D.new()
+			var pm := CylinderMesh.new()
+			pm.top_radius = 0.28; pm.bottom_radius = 0.65; pm.height = 5.4; pm.radial_segments = 10
+			plume.mesh = pm; plume.material_override = _mat_lava; plume.position.y = 2.8; plume.visible = false
+			g_root.add_child(plume)
+			lava_geysers.append({
+				"x": hx, "y": gy, "phase": fmod(hx * 0.17, 4.0), "erupting": false,
+				"hit_cd": 0.0, "plume": plume, "root": g_root
+			})
 
 func _spawn_entities_in_range(x0: float, x1: float) -> void:
 	while _next_coin_x < x1:
@@ -684,46 +698,53 @@ func _spawn_entities_in_range(x0: float, x1: float) -> void:
 			gate.add_child(bar)
 			checkpoints.append({"x": chx, "passed": false, "node": gate})
 
-# Rich Multi-Tier Sculpted Pine Tree helper
+# Rich Multi-Tier Sculpted Organic Pine Tree helper (uses jagged sculpted .obj canopy!)
 func _add_pine_tree(parent: Node3D, pos: Vector3, scale_f := 1.0) -> void:
 	var tree := Node3D.new()
 	tree.position = pos
 	tree.scale = Vector3.ONE * scale_f
 	parent.add_child(tree)
+	_sway_trees.append({"node": tree, "ph": pos.x * 0.4 + pos.z * 0.3, "amp": 0.022})
 
 	var trunk := MeshInstance3D.new()
-	var tm := CylinderMesh.new(); tm.top_radius = 0.14; tm.bottom_radius = 0.30; tm.height = 2.4; tm.radial_segments = 7
+	var tm := CylinderMesh.new(); tm.top_radius = 0.14; tm.bottom_radius = 0.30; tm.height = 2.4; tm.radial_segments = 8
 	trunk.mesh = tm; trunk.material_override = _mat_bark; trunk.position.y = 1.2
 	tree.add_child(trunk)
 
 	var tiers := [
-		[1.9, 2.4, 2.1, _mat_foliage_a],
-		[1.55, 3.6, 2.0, _mat_foliage_b],
-		[1.15, 4.7, 1.9, _mat_foliage_a],
-		[0.72, 5.7, 1.6, _mat_foliage_b],
+		[1.95, 1.55, 1.85, _mat_foliage_a],
+		[1.58, 2.75, 1.75, _mat_foliage_b],
+		[1.18, 3.85, 1.65, _mat_foliage_a],
+		[0.74, 4.85, 1.45, _mat_foliage_b],
 	]
 	for t in tiers:
 		var cone := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.06; cm.bottom_radius = float(t[0]); cm.height = float(t[2]); cm.radial_segments = 7
-		cone.mesh = cm; cone.material_override = t[3]
+		if _mesh_pine_tier != null:
+			cone.mesh = _mesh_pine_tier
+			cone.scale = Vector3(float(t[0]), float(t[2]) / 1.2, float(t[0]))
+		else:
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.06; cm.bottom_radius = float(t[0]); cm.height = float(t[2]); cm.radial_segments = 7
+			cone.mesh = cm
+		cone.material_override = t[3]
 		cone.position.y = float(t[1])
-		cone.rotation.y = float(t[1]) * 0.7
+		cone.rotation.y = float(t[1]) * 0.95
 		tree.add_child(cone)
 
-# Realistic Curved Desert Date Palm with 7 Arching Fronds!
+# Realistic Curved Desert Date Palm with 7 Gracefully Arched Sculpted Fronds!
 func _add_palm_tree(parent: Node3D, pos: Vector3, scale_f := 1.0) -> void:
 	var palm := Node3D.new()
 	palm.position = pos
 	palm.scale = Vector3.ONE * scale_f
 	parent.add_child(palm)
+	_sway_trees.append({"node": palm, "ph": pos.x * 0.35, "amp": 0.032})
 
 	var lean := 0.25 if int(absf(pos.x)) % 2 == 0 else -0.25
 	var cur := Vector3.ZERO
 	for s in range(4):
 		var seg := MeshInstance3D.new()
 		var cm := CylinderMesh.new()
-		cm.top_radius = 0.20 - s * 0.025; cm.bottom_radius = 0.24 - s * 0.025; cm.height = 1.9; cm.radial_segments = 7
+		cm.top_radius = 0.20 - s * 0.025; cm.bottom_radius = 0.24 - s * 0.025; cm.height = 1.9; cm.radial_segments = 8
 		seg.mesh = cm; seg.material_override = _mat_bark
 		seg.position = cur + Vector3(lean * float(s) * 0.35, 0.9, 0)
 		seg.rotation.z = -lean * 0.14 * float(s + 1)
@@ -731,25 +752,22 @@ func _add_palm_tree(parent: Node3D, pos: Vector3, scale_f := 1.0) -> void:
 		cur.y += 1.75
 		cur.x += lean * 0.22
 
-	# 7 Arching Palm Fronds
+	# 7 Gracefully Arched Sculpted Palm Fronds
 	for f in range(7):
 		var ang := float(f) * TAU / 7.0
 		var frond_root := Node3D.new()
-		frond_root.position = cur + Vector3(0, 0.2, 0)
+		frond_root.position = cur + Vector3(0, 0.22, 0)
 		frond_root.rotation.y = ang
+		frond_root.rotation.z = 0.12 if f % 2 == 0 else -0.06
 		palm.add_child(frond_root)
-		var f1 := MeshInstance3D.new()
-		var bm := BoxMesh.new(); bm.size = Vector3(2.4, 0.09, 0.55)
-		f1.mesh = bm; f1.material_override = _mat_foliage_b if f % 2 == 0 else _mat_foliage_a
-		f1.position = Vector3(1.15, 0.18, 0)
-		f1.rotation.z = -0.24
-		frond_root.add_child(f1)
-		var f2 := MeshInstance3D.new()
-		var bm2 := BoxMesh.new(); bm2.size = Vector3(1.4, 0.07, 0.38)
-		f2.mesh = bm2; f2.material_override = _mat_foliage_a
-		f2.position = Vector3(2.65, -0.34, 0)
-		f2.rotation.z = -0.68
-		frond_root.add_child(f2)
+		var fm := MeshInstance3D.new()
+		if _mesh_palm_frond != null:
+			fm.mesh = _mesh_palm_frond
+		else:
+			var bm := BoxMesh.new(); bm.size = Vector3(2.8, 0.09, 0.52)
+			fm.mesh = bm; fm.position = Vector3(1.3, 0.1, 0)
+		fm.material_override = _mat_foliage_b if f % 2 == 0 else _mat_foliage_a
+		frond_root.add_child(fm)
 
 func _add_alpine_chalet(parent: Node3D, pos: Vector3, mat_wall: Material, mat_roof: Material, mat_win: Material) -> void:
 	var h := Node3D.new()
@@ -808,10 +826,17 @@ func _spawn_landmarks_in_range(x0: float, x1: float) -> void:
 					aw.mesh = awm; aw.material_override = mat_warm_win; aw.position = Vector3(wx, 2.8, 3.42); prop.add_child(aw)
 				var arch_band := MeshInstance3D.new(); var abm := BoxMesh.new(); abm.size = Vector3(10.2, 0.70, 7.0)
 				arch_band.mesh = abm; arch_band.material_override = mat_turq; arch_band.position.y = 5.4; prop.add_child(arch_band)
-				var dome := MeshInstance3D.new(); var sm := SphereMesh.new(); sm.radius = 3.5; sm.height = 6.4; sm.radial_segments = 18
-				dome.mesh = sm; dome.material_override = mat_gold; dome.position.y = 6.4; prop.add_child(dome)
+				var dome := MeshInstance3D.new()
+				if _mesh_mosque_dome != null:
+					dome.mesh = _mesh_mosque_dome
+					dome.scale = Vector3(3.55, 3.25, 3.55)
+					dome.position.y = 5.55
+				else:
+					var sm := SphereMesh.new(); sm.radius = 3.5; sm.height = 6.4; sm.radial_segments = 18
+					dome.mesh = sm; dome.position.y = 6.4
+				dome.material_override = mat_gold; prop.add_child(dome)
 				var finial := MeshInstance3D.new(); var fm := CylinderMesh.new(); fm.top_radius = 0.06; fm.bottom_radius = 0.16; fm.height = 1.9
-				finial.mesh = fm; finial.material_override = mat_gold; finial.position.y = 10.2; prop.add_child(finial)
+				finial.mesh = fm; finial.material_override = mat_gold; finial.position.y = 11.4; prop.add_child(finial)
 				var minr := MeshInstance3D.new(); var cm := CylinderMesh.new(); cm.top_radius = 0.50; cm.bottom_radius = 0.90; cm.height = 15.0
 				minr.mesh = cm; minr.material_override = mat_stone; minr.position = Vector3(6.0, 7.5, 0.4); prop.add_child(minr)
 				var balc := MeshInstance3D.new(); var blm := CylinderMesh.new(); blm.top_radius = 1.02; blm.bottom_radius = 0.74; blm.height = 0.90
@@ -902,6 +927,10 @@ func _spawn_finish_arch(fx: float) -> void:
 	arch.add_child(banner)
 
 func update_world(dt: float, t: float, car_x: float) -> void:
+	for st in _sway_trees:
+		var tn: Node3D = st["node"]
+		if is_instance_valid(tn) and absf(tn.global_position.x - car_x) < 65.0:
+			tn.rotation.z = sin(t * 1.9 + float(st["ph"])) * float(st["amp"])
 	for c in coins:
 		if not c["collected"]:
 			(c["node"] as Node3D).rotation.y = t * 3.8 + float(c["x"]) * 0.2

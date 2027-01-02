@@ -5,10 +5,10 @@ const MAX_UPGRADE_LEVEL := 10
 
 const GAME_MODE_ORDER := ["stages", "hazards", "endless", "time_attack"]
 const GAME_MODES := {
-	"stages": {"id": "stages", "name": "المراحل", "subtitle": "تجاوز القمم وخط النهاية"},
-	"hazards": {"id": "hazards", "name": "تحدي المخاطر", "subtitle": "جسور منهارة، أنهار، وبراكين"},
-	"endless": {"id": "endless", "name": "اللعب المفتوح", "subtitle": "سباق بلا نهاية وطقس متقلب"},
-	"time_attack": {"id": "time_attack", "name": "سباق الوقت", "subtitle": "بوابات +10 ثوانٍ ضد الزمن"},
+	"stages": {"id": "stages", "name": "المراحل", "subtitle": "سباق جبلي نقي بلا مخاطر · أكمل المرحلة لفتح التالية"},
+	"hazards": {"id": "hazards", "name": "تحدي المخاطر", "subtitle": "جسور منهارة، أنهار، صخور وبراكين · +50% عملات إضافية"},
+	"endless": {"id": "endless", "name": "اللعب المفتوح", "subtitle": "مسار لا نهائي لأبعد مسافة ممكنة"},
+	"time_attack": {"id": "time_attack", "name": "سباق الوقت", "subtitle": "بوابات +10 ثوانٍ في سباق ضد الزمن"},
 }
 
 const BIOME_ORDER := [
@@ -212,8 +212,10 @@ func create_default_save() -> Dictionary:
 		upgrades[v_id] = {"engine": 1, "suspension": 1, "tires": 1, "fuel": 1, "awd": 1}
 		skins[v_id] = "stock"
 	var best_by_biome := {}
+	var stars_by_biome := {}
 	for b_id in BIOME_ORDER:
 		best_by_biome[b_id] = 0
+		stars_by_biome[b_id] = 0
 	return {
 		"coins": 300,
 		"gems": 5,
@@ -230,6 +232,7 @@ func create_default_save() -> Dictionary:
 		"upgrades": upgrades,
 		"best_distance": 0,
 		"best_by_biome": best_by_biome,
+		"stars_by_biome": stars_by_biome,
 		"remove_ads_owned": false,
 		"last_daily_claim": "",
 		"daily_streak": 0,
@@ -301,28 +304,46 @@ func record_run_progress(dist: int, flips: int, run_coins: int, biome_id: String
 		m["coins"]["progress"] = min(int(m["coins"]["target"]), int(m["coins"]["progress"]) + run_coins)
 
 	var unlocked_next := ""
+	var next_biome_id := ""
+	var stars := 0
 	var bonus_coins := 0
 	var bonus_gems := 0
 	if won:
+		stars = 1
+		if run_coins >= 150 or flips >= 1:
+			stars = 2
+		if run_coins >= 350 or flips >= 3:
+			stars = 3
+		if not save.has("stars_by_biome") or typeof(save["stars_by_biome"]) != TYPE_DICTIONARY:
+			save["stars_by_biome"] = {}
+		save["stars_by_biome"][biome_id] = maxi(int(save["stars_by_biome"].get(biome_id, 0)), stars)
+
 		var comp: Array = save["completed_biomes"]
 		var first_clear := not comp.has(biome_id)
 		if first_clear:
 			comp.append(biome_id)
-			bonus_coins = 450
+			bonus_coins = 450 + stars * 50
 			bonus_gems = 2
 		else:
-			bonus_coins = 200
+			bonus_coins = 200 + stars * 30
 			bonus_gems = 1
 		save["coins"] = int(save["coins"]) + bonus_coins
 		save["gems"] = int(save["gems"]) + bonus_gems
+
 		var idx := BIOME_ORDER.find(biome_id)
 		if idx >= 0 and idx + 1 < BIOME_ORDER.size():
-			var next_id: String = BIOME_ORDER[idx + 1]
-			if not save["unlocked_biomes"].has(next_id):
-				save["unlocked_biomes"].append(next_id)
-				unlocked_next = next_id
+			next_biome_id = BIOME_ORDER[idx + 1]
+			if not save["unlocked_biomes"].has(next_biome_id):
+				save["unlocked_biomes"].append(next_biome_id)
+				unlocked_next = next_biome_id
 	persist()
-	return {"unlocked_next": unlocked_next, "bonus_coins": bonus_coins, "bonus_gems": bonus_gems}
+	return {
+		"unlocked_next": unlocked_next,
+		"next_biome_id": next_biome_id,
+		"stars": stars,
+		"bonus_coins": bonus_coins,
+		"bonus_gems": bonus_gems,
+	}
 
 func get_upgrade_cost(key: String, level: int) -> int:
 	var base: int = int(UPGRADE_META[key]["base_cost"])

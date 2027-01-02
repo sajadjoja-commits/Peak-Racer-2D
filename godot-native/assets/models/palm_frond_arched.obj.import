@@ -1,0 +1,22 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://bhu6xoefntpoe"
+path="res://.godot/imported/palm_frond_arched.obj-1ba677f52e801cf097f5bdeb86044e77.mesh"
+
+[deps]
+
+files=["res://.godot/imported/palm_frond_arched.obj-1ba677f52e801cf097f5bdeb86044e77.mesh"]
+
+source_file="res://assets/models/palm_frond_arched.obj"
+dest_files=["res://.godot/imported/palm_frond_arched.obj-1ba677f52e801cf097f5bdeb86044e77.mesh", "res://.godot/imported/palm_frond_arched.obj-1ba677f52e801cf097f5bdeb86044e77.mesh"]
+
+[params]
+
+generate_tangents=true
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+optimize_mesh=true
+force_disable_mesh_compression=false

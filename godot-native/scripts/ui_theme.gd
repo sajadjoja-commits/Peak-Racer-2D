@@ -59,3 +59,25 @@ static func make_panel(bg := Color(0.05, 0.08, 0.14, 0.88), border := Color(0.22
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", panel_box(bg, border, radius, 2, pad))
 	return p
+
+static func animate_pop_in(ctrl: Control, delay := 0.0) -> void:
+	ctrl.modulate.a = 0.0
+	ctrl.scale = Vector2(0.88, 0.88)
+	ctrl.call_deferred("set_pivot_offset", ctrl.size * 0.5)
+	var tw := ctrl.create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+	tw.set_parallel(true)
+	tw.tween_property(ctrl, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ctrl, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+static func animate_slide_in(ctrl: Control, dx := 38.0) -> void:
+	ctrl.modulate.a = 0.0
+	var orig_l := ctrl.offset_left
+	var orig_r := ctrl.offset_right
+	ctrl.offset_left = orig_l + dx
+	ctrl.offset_right = orig_r + dx
+	var tw := ctrl.create_tween().set_parallel(true)
+	tw.tween_property(ctrl, "modulate:a", 1.0, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ctrl, "offset_left", orig_l, 0.30).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ctrl, "offset_right", orig_r, 0.30).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)

@@ -1,0 +1,22 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://bpanfibm2uhxu"
+path="res://.godot/imported/body_desert_beast.obj-e4a4b2203f0010a4c706d6034ab5b87c.mesh"
+
+[deps]
+
+files=["res://.godot/imported/body_desert_beast.obj-e4a4b2203f0010a4c706d6034ab5b87c.mesh"]
+
+source_file="res://assets/models/body_desert_beast.obj"
+dest_files=["res://.godot/imported/body_desert_beast.obj-e4a4b2203f0010a4c706d6034ab5b87c.mesh", "res://.godot/imported/body_desert_beast.obj-e4a4b2203f0010a4c706d6034ab5b87c.mesh"]
+
+[params]
+
+generate_tangents=true
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+optimize_mesh=true
+force_disable_mesh_compression=false

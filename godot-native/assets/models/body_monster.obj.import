@@ -1,0 +1,22 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://bxme431g621mf"
+path="res://.godot/imported/body_monster.obj-3b67e494cf1c1e6f60e798fd80fab2bb.mesh"
+
+[deps]
+
+files=["res://.godot/imported/body_monster.obj-3b67e494cf1c1e6f60e798fd80fab2bb.mesh"]
+
+source_file="res://assets/models/body_monster.obj"
+dest_files=["res://.godot/imported/body_monster.obj-3b67e494cf1c1e6f60e798fd80fab2bb.mesh", "res://.godot/imported/body_monster.obj-3b67e494cf1c1e6f60e798fd80fab2bb.mesh"]
+
+[params]
+
+generate_tangents=true
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+optimize_mesh=true
+force_disable_mesh_compression=false

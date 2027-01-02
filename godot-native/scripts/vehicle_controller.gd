@@ -136,7 +136,7 @@ func revive(terrain: TerrainWorld) -> void:
 	current_time_scale = 1.0
 
 func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld, game_mode: String) -> Dictionary:
-	var events := {"impact": false, "boost": false, "crash": false, "victory": false, "game_over": false}
+	var events := {"impact": false, "boost": false, "crash": false, "victory": false, "game_over": false, "smashed": false, "smashed_pos": Vector3.ZERO}
 
 	# Timers
 	if shield_timer > 0.0:
@@ -402,7 +402,9 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 		if String(_cfg["perk_id"]) == "turbo_landing" and air_time >= 0.45:
 			vel.x += 5.0
 			nitro_charge = minf(1.0, nitro_charge + 0.22)
+		var mode_coin_mult := 1.5 if game_mode == "hazards" else 1.0
 		if bonus > 0:
+			bonus = int(round(float(bonus) * mode_coin_mult))
 			run_coins += bonus
 			_show_stunt(lbl, "+%d عملة (×%d)" % [bonus, combo_mult])
 			AudioMgr.play_stunt()
@@ -410,16 +412,25 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 		air_time = 0.0
 		air_rot_accum = 0.0
 
-	# Collectibles & Interactive World Entities
-	var magnet_r := 6.5 if _gadget == "magnet" else 2.3
+	# Collectibles & Interactive World Entities (+50% coins in Extreme Hazards mode!)
+	var coin_mult_mode := 1.5 if game_mode == "hazards" else 1.0
+	var pull_r := 7.8 if _gadget == "magnet" else 3.4
+	var collect_r := 2.4 if _gadget == "magnet" else 1.95
 	for c in terrain.coins:
 		if c["collected"]:
 			continue
-		if pos.distance_to(Vector2(float(c["x"]), float(c["y"]))) < magnet_r:
+		var c_node := c["node"] as Node3D
+		var c_pos := Vector2(c_node.position.x, c_node.position.y)
+		var d := pos.distance_to(c_pos)
+		if d < collect_r:
 			c["collected"] = true
-			(c["node"] as Node3D).visible = false
-			run_coins += int(c["val"]) * combo_mult
+			c_node.visible = false
+			run_coins += int(round(float(int(c["val"]) * combo_mult) * coin_mult_mode))
 			AudioMgr.play_coin()
+		elif d < pull_r:
+			# Smooth 3D magnetic arc pull toward vehicle!
+			var p_rate := clampf(safe_dt * (11.5 if _gadget == "magnet" else 7.5), 0.0, 0.85)
+			c_node.position = c_node.position.lerp(Vector3(pos.x, pos.y + 0.4, 0.0), p_rate)
 	for f in terrain.fuels:
 		if f["collected"]:
 			continue
@@ -457,14 +468,16 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 			NativeBridge.vibrate(40)
 			_show_stunt("منصة تسريع!", "نيترو +25%% · ×%d" % combo_mult)
 
-	# Breakable Crates
+	# Breakable Crates (emits 3D shatter position for flying wood splinters!)
 	for cr in terrain.crates:
 		if not cr["smashed"] and pos.distance_to(Vector2(float(cr["x"]), float(cr["y"]))) < 2.2:
 			cr["smashed"] = true
 			(cr["node"] as Node3D).visible = false
-			var bonus := 35 * combo_mult
+			var bonus := int(round(float(35 * combo_mult) * coin_mult_mode))
 			run_coins += bonus
 			nitro_charge = minf(1.0, nitro_charge + 0.12)
+			events["smashed"] = true
+			events["smashed_pos"] = Vector3(float(cr["x"]), float(cr["y"]), 0.0)
 			AudioMgr.play_thud()
 			NativeBridge.vibrate(25)
 			_show_stunt("تحطيم!", "+%d عملة" % bonus)

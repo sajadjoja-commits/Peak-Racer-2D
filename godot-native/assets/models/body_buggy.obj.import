@@ -1,0 +1,22 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://dqlmbd65l2ef7"
+path="res://.godot/imported/body_buggy.obj-fabb61a6116ef15d4edf44184b4b4080.mesh"
+
+[deps]
+
+files=["res://.godot/imported/body_buggy.obj-fabb61a6116ef15d4edf44184b4b4080.mesh"]
+
+source_file="res://assets/models/body_buggy.obj"
+dest_files=["res://.godot/imported/body_buggy.obj-fabb61a6116ef15d4edf44184b4b4080.mesh", "res://.godot/imported/body_buggy.obj-fabb61a6116ef15d4edf44184b4b4080.mesh"]
+
+[params]
+
+generate_tangents=true
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+optimize_mesh=true
+force_disable_mesh_compression=false

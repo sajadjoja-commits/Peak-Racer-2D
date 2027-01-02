@@ -11,6 +11,9 @@ static func panel_box(bg: Color, border: Color, radius := 14, border_w := 2, pad
 	sb.content_margin_right = pad
 	sb.content_margin_top = pad * 0.8
 	sb.content_margin_bottom = pad * 0.8
+	sb.shadow_color = Color(0, 0, 0, 0.35)
+	sb.shadow_size = 6
+	sb.shadow_offset = Vector2(0, 3)
 	return sb
 
 static func style_button(btn: Button, bg: Color, border: Color, text_col := Color.WHITE, font_sz := 18, radius := 12) -> void:
@@ -23,6 +26,24 @@ static func style_button(btn: Button, bg: Color, border: Color, text_col := Colo
 	btn.add_theme_stylebox_override("pressed", panel_box(bg.darkened(0.15), border, radius, 2, 10))
 	btn.add_theme_stylebox_override("disabled", panel_box(Color(0.12, 0.14, 0.18, 0.7), Color(0.28, 0.32, 0.38, 0.4), radius, 1, 10))
 	btn.focus_mode = Control.FOCUS_NONE
+
+static func set_btn_icon(btn: Button, icon_name: String, sz := 20) -> void:
+	btn.icon = PbrMaterials.get_icon(icon_name, sz)
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.expand_icon = false
+
+static func make_icon_label(icon_name: String, txt: String, font_sz := 16, col := Color.WHITE, icon_sz := 20) -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 6)
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	var tr := TextureRect.new()
+	tr.texture = PbrMaterials.get_icon(icon_name, icon_sz)
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	tr.custom_minimum_size = Vector2(icon_sz, icon_sz)
+	hb.add_child(tr)
+	var l := make_label(txt, font_sz, col, HORIZONTAL_ALIGNMENT_CENTER)
+	hb.add_child(l)
+	return hb
 
 static func make_label(txt: String, font_sz := 16, col := Color.WHITE, align := HORIZONTAL_ALIGNMENT_RIGHT) -> Label:
 	var l := Label.new()

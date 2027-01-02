@@ -4,11 +4,15 @@ extends RefCounted
 # Builds true PBR multi-part 3D vehicles used identically in BOTH the 360° 3D Garage Showroom
 # and live 3D Racing (player & AI Rival).
 
-static func _make_mat(col: Color, metallic := 0.45, roughness := 0.28, emission := Color.BLACK, emission_e := 0.0) -> StandardMaterial3D:
+static func _make_mat(col: Color, metallic := 0.45, roughness := 0.28, emission := Color.BLACK, emission_e := 0.0, clearcoat := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.metallic = metallic
 	m.roughness = roughness
+	if clearcoat > 0.01:
+		m.clearcoat_enabled = true
+		m.clearcoat = clearcoat
+		m.clearcoat_roughness = 0.14
 	if emission_e > 0.01:
 		m.emission_enabled = true
 		m.emission = emission
@@ -26,7 +30,7 @@ static func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, r
 	parent.add_child(mi)
 	return mi
 
-static func _add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg := Vector3.ZERO, segs := 16) -> MeshInstance3D:
+static func _add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg := Vector3.ZERO, segs := 18) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = r_top
@@ -84,28 +88,14 @@ static func _add_extruded_profile(parent: Node3D, pts: Array, half_w_bot: float,
 	var center_r := Vector3(cx, cy, avg_hw)
 	var center_l := Vector3(cx, cy, -avg_hw)
 
-	# Right & Left side flanks (fan from centroid)
 	for i in range(n):
 		var nxt := (i + 1) % n
-		st.add_vertex(center_r)
-		st.add_vertex(right_pts[nxt])
-		st.add_vertex(right_pts[i])
+		st.add_vertex(center_r); st.add_vertex(right_pts[nxt]); st.add_vertex(right_pts[i])
+		st.add_vertex(center_l); st.add_vertex(left_pts[i]); st.add_vertex(left_pts[nxt])
 
-		st.add_vertex(center_l)
-		st.add_vertex(left_pts[i])
-		st.add_vertex(left_pts[nxt])
-
-		# Perimeter wrap quad (hood, windshield, roof, trunk, undertray)
-		var a := right_pts[i]
-		var b := right_pts[nxt]
-		var c := left_pts[nxt]
-		var d := left_pts[i]
-		st.add_vertex(a)
-		st.add_vertex(b)
-		st.add_vertex(c)
-		st.add_vertex(a)
-		st.add_vertex(c)
-		st.add_vertex(d)
+		var a := right_pts[i]; var b := right_pts[nxt]; var c := left_pts[nxt]; var d := left_pts[i]
+		st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+		st.add_vertex(a); st.add_vertex(c); st.add_vertex(d)
 
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
@@ -116,20 +106,26 @@ static func _add_extruded_profile(parent: Node3D, pts: Array, half_w_bot: float,
 
 static func _build_wheel_assembly(radius: float, width: float, rim_col: Color, accent_col: Color) -> Node3D:
 	var root := Node3D.new()
-	var tire_mat := _make_mat(Color(0.09, 0.10, 0.13), 0.1, 0.85)
-	var rim_mat := _make_mat(rim_col, 0.82, 0.22)
-	var spoke_mat := _make_mat(accent_col, 0.65, 0.25)
-	var hub_mat := _make_mat(Color(0.18, 0.22, 0.28), 0.7, 0.3)
+	var tire_mat := PbrMaterials.get_tire_material()
+	var sidewall_mat := _make_mat(Color(0.08, 0.09, 0.11), 0.08, 0.78)
+	var rim_mat := _make_mat(rim_col, 0.88, 0.16, Color.BLACK, 0.0, 0.6)
+	var spoke_mat := _make_mat(accent_col, 0.72, 0.20, Color.BLACK, 0.0, 0.5)
+	var hub_mat := _make_mat(Color(0.14, 0.17, 0.22), 0.82, 0.24)
+	var caliper_mat := _make_mat(Color(0.92, 0.14, 0.16), 0.55, 0.28)
 
-	# Main thick rubber tire cylinder (rotated along Z axis)
-	_add_cyl(root, radius, radius, width, Vector3.ZERO, tire_mat, Vector3(90, 0, 0), 18)
-	# Alloy dish rim
-	_add_cyl(root, radius * 0.60, radius * 0.60, width * 1.04, Vector3.ZERO, rim_mat, Vector3(90, 0, 0), 14)
-	# Center lug hub
-	_add_cyl(root, radius * 0.24, radius * 0.24, width * 1.12, Vector3.ZERO, hub_mat, Vector3(90, 0, 0), 10)
-	# 3 crossed accent spokes visible from both sides while spinning
-	for i in range(3):
-		_add_box(root, Vector3(radius * 1.08, radius * 0.15, width * 1.08), Vector3.ZERO, spoke_mat, Vector3(0, 0, i * 60.0))
+	# Knobby PBR textured rubber tire tread cylinder
+	_add_cyl(root, radius, radius, width, Vector3.ZERO, tire_mat, Vector3(90, 0, 0), 22)
+	# Molded tire sidewall bevel rings
+	_add_cyl(root, radius * 0.86, radius * 0.86, width * 1.03, Vector3.ZERO, sidewall_mat, Vector3(90, 0, 0), 20)
+	# Machined alloy dish rim + dark inner brake barrel
+	_add_cyl(root, radius * 0.62, radius * 0.62, width * 1.06, Vector3.ZERO, rim_mat, Vector3(90, 0, 0), 18)
+	_add_cyl(root, radius * 0.52, radius * 0.52, width * 1.08, Vector3.ZERO, hub_mat, Vector3(90, 0, 0), 16)
+	# Red performance brake caliper accent + center lug hub
+	_add_box(root, Vector3(radius * 0.28, radius * 0.22, width * 1.05), Vector3(radius * 0.22, radius * 0.14, 0), caliper_mat)
+	_add_cyl(root, radius * 0.22, radius * 0.22, width * 1.14, Vector3.ZERO, rim_mat, Vector3(90, 0, 0), 10)
+	# 5 crisp sport alloy spokes visible while spinning
+	for i in range(5):
+		_add_box(root, Vector3(radius * 0.54, radius * 0.11, width * 1.10), Vector3(cos(float(i) * TAU / 5.0) * radius * 0.26, sin(float(i) * TAU / 5.0) * radius * 0.26, 0), spoke_mat, Vector3(0, 0, float(i) * 72.0))
 	return root
 
 static func build_vehicle_3d(vehicle_id: String, skin_id: String, gadget_id: String, is_rival := false) -> Dictionary:
@@ -144,15 +140,15 @@ static func build_vehicle_3d(vehicle_id: String, skin_id: String, gadget_id: Str
 	var c_secondary: Color = Color(0.14, 0.08, 0.18) if is_rival else cols["secondary"]
 	var c_accent: Color = Color(1.0, 0.76, 0.14) if is_rival else cols["accent"]
 
-	var mat_body := _make_mat(c_primary, 0.58, 0.22)
-	var mat_trim := _make_mat(c_secondary, 0.35, 0.45)
-	var mat_accent := _make_mat(c_accent, 0.55, 0.24, c_accent, 0.18 if vehicle_id == "cyber_gt" else 0.0)
-	var mat_glass := _make_mat(Color(0.08, 0.22, 0.38, 0.92), 0.72, 0.08, Color(0.18, 0.58, 0.88), 0.22)
-	var mat_chrome := _make_mat(Color(0.82, 0.86, 0.92), 0.9, 0.15)
-	var mat_headlight := _make_mat(Color(1.0, 0.97, 0.82), 0.1, 0.1, Color(1.0, 0.94, 0.65), 2.8)
-	var mat_cyber_led := _make_mat(Color(0.45, 0.92, 1.0), 0.1, 0.1, Color(0.22, 0.82, 1.0), 3.2)
-	var mat_taillight := _make_mat(Color(1.0, 0.22, 0.22), 0.1, 0.1, Color(1.0, 0.14, 0.18), 2.6)
-	var mat_spring := _make_mat(Color(0.95, 0.22, 0.18), 0.5, 0.3)
+	var mat_body := _make_mat(c_primary, 0.65, 0.18, Color.BLACK, 0.0, 0.90)
+	var mat_trim := PbrMaterials.get_carbon_material() if not is_rival else _make_mat(c_secondary, 0.35, 0.45)
+	var mat_accent := _make_mat(c_accent, 0.62, 0.20, c_accent, 0.24 if vehicle_id == "cyber_gt" else 0.0, 0.75)
+	var mat_glass := _make_mat(Color(0.05, 0.16, 0.30, 0.92), 0.85, 0.05, Color(0.14, 0.45, 0.75), 0.18, 1.0)
+	var mat_chrome := _make_mat(Color(0.86, 0.90, 0.95), 0.95, 0.10, Color.BLACK, 0.0, 0.8)
+	var mat_headlight := _make_mat(Color(1.0, 0.98, 0.86), 0.1, 0.08, Color(1.0, 0.94, 0.68), 3.4)
+	var mat_cyber_led := _make_mat(Color(0.45, 0.94, 1.0), 0.1, 0.08, Color(0.22, 0.84, 1.0), 3.6)
+	var mat_taillight := _make_mat(Color(1.0, 0.18, 0.20), 0.1, 0.08, Color(1.0, 0.14, 0.16), 3.2)
+	var mat_spring := _make_mat(Color(0.95, 0.20, 0.16), 0.62, 0.24, Color.BLACK, 0.0, 0.5)
 
 	var axle_xs: Array[float] = [-1.2, 1.2]
 	var track_z := 0.92
@@ -385,6 +381,26 @@ static func build_vehicle_3d(vehicle_id: String, skin_id: String, gadget_id: Str
 	nitro_flame.visible = false
 	body_pivot.add_child(nitro_flame)
 
+	# Visible 3D Axle Bars + Red Coilover Suspension Struts
+	for ax in axle_xs:
+		_add_cyl(root, 0.065, 0.065, track_z * 1.9, Vector3(ax, wheel_r, 0), mat_trim, Vector3(90, 0, 0), 8)
+		for side: float in [1.0, -1.0]:
+			_add_cyl(root, 0.055, 0.055, maxf(0.32, body_y + 0.36), Vector3(ax, wheel_r + 0.22, side * (track_z - 0.28)), mat_spring, Vector3(0, 0, 0), 8)
+
+	# Real 3D Headlight SpotLight3D casting dynamic light on roads & hills ahead!
+	var headlight_spot: SpotLight3D = null
+	if not is_rival:
+		headlight_spot = SpotLight3D.new()
+		headlight_spot.light_color = Color(0.75, 0.94, 1.0) if vehicle_id == "cyber_gt" else Color(1.0, 0.95, 0.80)
+		headlight_spot.light_energy = 2.8
+		headlight_spot.spot_range = 28.0
+		headlight_spot.spot_angle = 36.0
+		headlight_spot.spot_attenuation = 1.4
+		headlight_spot.position = Vector3(1.95, 0.45, 0.0)
+		# SpotLight3D shines down -Z; rotate -90 around Y to point +X, and tilt slightly downward
+		headlight_spot.rotation_degrees = Vector3(-12.0, -90.0, 0.0)
+		body_pivot.add_child(headlight_spot)
+
 	# 4 or 6 Spinning 3D Wheels (Titan 6x6 gets ALL 6 REAL 3D WHEELS!)
 	var wheel_nodes: Array[Node3D] = []
 	for ax in axle_xs:
@@ -402,4 +418,5 @@ static func build_vehicle_3d(vehicle_id: String, skin_id: String, gadget_id: Str
 		"base_body_y": body_y,
 		"nitro_flame": nitro_flame,
 		"scarf_nodes": scarf_nodes,
+		"headlight": headlight_spot,
 	}

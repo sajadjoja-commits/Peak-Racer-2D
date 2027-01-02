@@ -13,9 +13,8 @@ var sun_light: DirectionalLight3D
 var fill_light: DirectionalLight3D
 var cam: Camera3D
 
-# 3D Vehicle assemblies & Enclosed Garage Studio
+# 3D Vehicle assembly & Enclosed Garage Studio
 var player_veh: Dictionary = {}
-var rival_veh: Dictionary = {}
 var turntable_node: Node3D
 var garage_studio_node: Node3D
 var _garage_yaw := 0.62
@@ -64,13 +63,13 @@ var hud_dist_lbl: Label
 var hud_coins_lbl: Label
 var hud_stage_bar: ProgressBar
 var hud_stage_lbl: Label
-var hud_rival_lbl: Label
 var hud_combo_lbl: Label
 var hud_hazard_lbl: Label
 var hud_stunt_box: PanelContainer
 var hud_stunt_title: Label
 var hud_stunt_sub: Label
 var hud_speed_lbl: Label
+var hud_rpm_bar: ProgressBar
 var hud_nitro_bar: ProgressBar
 var hud_cam_btn: Button
 var hud_mute_btn: Button
@@ -352,35 +351,40 @@ func _rebuild_scene_for_selection() -> void:
 
 	if player_veh.has("root") and is_instance_valid(player_veh["root"]):
 		(player_veh["root"] as Node3D).queue_free()
-	player_veh = VehicleBuilder.build_vehicle_3d(v_id, skin_id, gadget_id, false)
+	player_veh = VehicleBuilder.build_vehicle_3d(v_id, skin_id, gadget_id)
 	add_child(player_veh["root"])
-
-	if rival_veh.has("root") and is_instance_valid(rival_veh["root"]):
-		(rival_veh["root"] as Node3D).queue_free()
-	var rival_id := "cyber_gt" if v_id != "cyber_gt" else "rally"
-	rival_veh = VehicleBuilder.build_vehicle_3d(rival_id, "crimson", "nitro", true)
-	add_child(rival_veh["root"])
-	(rival_veh["root"] as Node3D).visible = sim.rival_active
 
 	_sync_3d_vehicles(0.0)
 
-func _sync_3d_vehicles(dt: float) -> void:
+func _sync_3d_vehicles(_dt: float) -> void:
 	if not player_veh.has("root"):
 		return
 	var pr := player_veh["root"] as Node3D
-	var wr := float(player_veh["wheel_r"])
-	pr.position = Vector3(sim.pos.x, sim.pos.y - wr, 0.0)
+	# Exact hub-midpoint placement matching VehicleController 1:1 (ZERO clipping/pivot drift!)
+	pr.position = Vector3(sim.pos.x, sim.pos.y, 0.0)
 	pr.rotation = Vector3(0.0, 0.0, sim.angle)
 
 	var bp := player_veh["body_pivot"] as Node3D
-	bp.scale = Vector3(1.0 + (1.0 - sim.squash_y) * 0.35, sim.squash_y, 1.0)
-	var idle_bob := sin(_elapsed * 6.0) * 0.03 if phase != Phase.PLAYING else 0.0
+	bp.scale = Vector3(1.0 + (1.0 - sim.squash_y) * 0.30, sim.squash_y, 1.0)
+	var idle_bob := sin(_elapsed * 5.5) * 0.025 if phase != Phase.PLAYING else 0.0
 	bp.position.y = float(player_veh["base_body_y"]) + idle_bob
+	bp.rotation.z = sim.body_pitch_vis if phase == Phase.PLAYING else 0.0
 
-	# Spin all 4 (or 6 for Titan 6x6!) real 3D wheels
-	var spin_dir := -sim.wheel_spin if phase == Phase.PLAYING else -_elapsed * 2.2
-	for w in player_veh["wheels"]:
-		(w as Node3D).rotation.z = spin_dir
+	# Spin all 4 (or 6 for Titan 6x6!) real 3D wheels + animate live per-axle suspension bounce!
+	var spin_dir := -sim.wheel_spin if phase == Phase.PLAYING else -_elapsed * 2.0
+	for w in player_veh["rear_wheels"]:
+		var wn := w as Node3D
+		wn.rotation.z = spin_dir
+		wn.position.y = sim.rear_wheel_off if phase == Phase.PLAYING else 0.0
+	for w in player_veh["front_wheels"]:
+		var wn := w as Node3D
+		wn.rotation.z = spin_dir
+		wn.position.y = sim.front_wheel_off if phase == Phase.PLAYING else 0.0
+
+	# Dynamic Brake Taillight Flare when braking!
+	var tail_mat: StandardMaterial3D = player_veh.get("mat_taillight", null)
+	if tail_mat != null:
+		tail_mat.emission_energy_multiplier = 6.2 if (sim.braking_active and phase == Phase.PLAYING) else 2.2
 
 	# Glowing Nitro flame cone
 	var nf := player_veh["nitro_flame"] as Node3D
@@ -389,21 +393,11 @@ func _sync_3d_vehicles(dt: float) -> void:
 		var pulse := 0.85 + sin(_elapsed * 42.0) * 0.25
 		nf.scale = Vector3(pulse, 0.9 + pulse * 0.15, 0.9 + pulse * 0.15)
 
-	# Flowing 3D anime scarf animation
+	# Flowing 3D scarf animation
 	var scarf_arr: Array = player_veh["scarf_nodes"]
 	for i in range(scarf_arr.size()):
 		var sn := scarf_arr[i] as Node3D
 		sn.rotation.z = sin(_elapsed * 14.0 - float(i) * 0.85) * (0.14 + clampf(sim.speed_kmh / 160.0, 0.0, 0.25))
-
-	# AI Rival 3D car in parallel background lane (z = -2.1)
-	if rival_veh.has("root"):
-		var rr := rival_veh["root"] as Node3D
-		rr.visible = sim.rival_active and phase == Phase.PLAYING
-		if rr.visible:
-			rr.position = Vector3(sim.rival_x, sim.rival_y, -2.15)
-			rr.rotation = Vector3(0.0, 0.0, sim.rival_angle)
-			for rw in rival_veh["wheels"]:
-				(rw as Node3D).rotation.z -= sim.rival_vx * dt * 1.6
 
 func _spawn_fx(world_pos: Vector3, vel: Vector3, mat: Material, life := 0.45) -> void:
 	for p in _fx_pool:
@@ -1405,43 +1399,43 @@ func _build_gameover_modal() -> void:
 func _build_hud_ui() -> void:
 	var tl := VBoxContainer.new()
 	tl.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	tl.offset_left = 16; tl.offset_top = 14; tl.offset_right = 580
+	tl.offset_left = 18; tl.offset_top = 14; tl.offset_right = 560
 	tl.add_theme_constant_override("separation", 6)
 	hud_panel.add_child(tl)
 
-	var bar1 := UiTheme.make_panel(Color(0.04, 0.07, 0.13, 0.82), Color(1, 1, 1, 0.18), 14, 8)
+	var bar1 := UiTheme.make_panel(Color(0.04, 0.07, 0.13, 0.86), Color(0.28, 0.78, 0.98, 0.35), 14, 9)
 	var bh1 := HBoxContainer.new(); bh1.add_theme_constant_override("separation", 14)
-	hud_fuel_lbl = UiTheme.make_label("وقود 100%", 14, Color(0.85, 0.95, 1.0), HORIZONTAL_ALIGNMENT_LEFT)
+	hud_fuel_lbl = UiTheme.make_label("وقود 100%", 15, Color(0.85, 0.95, 1.0), HORIZONTAL_ALIGNMENT_LEFT)
 	bh1.add_child(hud_fuel_lbl)
-	hud_fuel_bar = ProgressBar.new(); hud_fuel_bar.custom_minimum_size = Vector2(115, 14); hud_fuel_bar.show_percentage = false
+	hud_fuel_bar = ProgressBar.new(); hud_fuel_bar.custom_minimum_size = Vector2(124, 15); hud_fuel_bar.show_percentage = false
+	hud_fuel_bar.add_theme_stylebox_override("background", UiTheme.panel_box(Color(0.08, 0.12, 0.18, 0.9), Color(1, 1, 1, 0.12), 6, 1, 0))
+	hud_fuel_bar.add_theme_stylebox_override("fill", UiTheme.panel_box(Color(0.14, 0.84, 0.54), Color(0.45, 1.0, 0.78), 6, 0, 0))
 	bh1.add_child(hud_fuel_bar)
-	hud_dist_lbl = UiTheme.make_label("0m / 600m", 18, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT)
+	hud_dist_lbl = UiTheme.make_label("0m / 600m", 19, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT)
 	bh1.add_child(hud_dist_lbl)
-	var coin_row := UiTheme.make_icon_label("coin", "+0", 17, Color(1.0, 0.84, 0.22), 18)
+	var coin_row := UiTheme.make_icon_label("coin", "+0", 18, Color(1.0, 0.84, 0.22), 20)
 	hud_coins_lbl = coin_row.get_child(1) as Label
 	bh1.add_child(coin_row)
 	bar1.add_child(bh1); tl.add_child(bar1)
 
 	var bar2 := HBoxContainer.new(); bar2.add_theme_constant_override("separation", 8)
-	var st_p := UiTheme.make_panel(Color(0.04, 0.07, 0.13, 0.78), Color(0.98, 0.68, 0.18, 0.45), 12, 6)
+	var st_p := UiTheme.make_panel(Color(0.04, 0.07, 0.13, 0.82), Color(0.98, 0.68, 0.18, 0.50), 12, 6)
 	var sh := HBoxContainer.new(); sh.add_theme_constant_override("separation", 8)
-	hud_stage_bar = ProgressBar.new(); hud_stage_bar.custom_minimum_size = Vector2(96, 10); hud_stage_bar.show_percentage = false
+	hud_stage_bar = ProgressBar.new(); hud_stage_bar.custom_minimum_size = Vector2(104, 11); hud_stage_bar.show_percentage = false
+	hud_stage_bar.add_theme_stylebox_override("background", UiTheme.panel_box(Color(0.08, 0.12, 0.18, 0.9), Color(1, 1, 1, 0.12), 5, 1, 0))
+	hud_stage_bar.add_theme_stylebox_override("fill", UiTheme.panel_box(Color(0.98, 0.72, 0.14), Color(1.0, 0.9, 0.45), 5, 0, 0))
 	sh.add_child(hud_stage_bar)
-	hud_stage_lbl = UiTheme.make_label("المرتفعات", 13, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
+	hud_stage_lbl = UiTheme.make_label("المرتفعات", 14, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
 	sh.add_child(hud_stage_lbl)
 	st_p.add_child(sh); bar2.add_child(st_p)
 
-	var perk_p := UiTheme.make_panel(Color(0.05, 0.08, 0.14, 0.80), Color(1, 0.78, 0.18, 0.55), 12, 6)
-	var perk_row := UiTheme.make_icon_label("star", "التوازن", 13, Color(1.0, 0.84, 0.25), 14)
+	var perk_p := UiTheme.make_panel(Color(0.05, 0.08, 0.14, 0.84), Color(1, 0.78, 0.18, 0.55), 12, 6)
+	var perk_row := UiTheme.make_icon_label("star", "التوازن", 14, Color(1.0, 0.84, 0.25), 15)
 	hud_perk_lbl = perk_row.get_child(1) as Label
 	perk_p.add_child(perk_row); bar2.add_child(perk_p)
 
-	var rival_p := UiTheme.make_panel(Color(0.06, 0.20, 0.16, 0.88), Color(0.22, 0.88, 0.62, 0.75), 12, 6)
-	hud_rival_lbl = UiTheme.make_label("المنافس +0m", 13, Color(0.45, 1.0, 0.72), HORIZONTAL_ALIGNMENT_CENTER)
-	rival_p.add_child(hud_rival_lbl); bar2.add_child(rival_p)
-
 	var combo_p := UiTheme.make_panel(Color(0.28, 0.14, 0.04, 0.92), Color(1.0, 0.75, 0.18, 0.85), 12, 6)
-	hud_combo_lbl = UiTheme.make_label("×2 كومبو", 13, Color(1.0, 0.90, 0.42), HORIZONTAL_ALIGNMENT_CENTER)
+	hud_combo_lbl = UiTheme.make_label("×2 كومبو", 14, Color(1.0, 0.90, 0.42), HORIZONTAL_ALIGNMENT_CENTER)
 	combo_p.add_child(hud_combo_lbl); combo_p.visible = false; bar2.add_child(combo_p)
 
 	var time_p := UiTheme.make_panel(Color(0.26, 0.06, 0.10, 0.92), Color(1.0, 0.35, 0.45, 0.85), 12, 6)
@@ -1449,41 +1443,42 @@ func _build_hud_ui() -> void:
 	time_p.add_child(hud_time_lbl); time_p.visible = false; bar2.add_child(time_p)
 
 	var haz_p := UiTheme.make_panel(Color(0.45, 0.08, 0.12, 0.94), Color(1.0, 0.36, 0.36, 0.92), 12, 6)
-	var haz_row := UiTheme.make_icon_label("warn", "", 13, Color(1.0, 0.92, 0.65), 16)
+	var haz_row := UiTheme.make_icon_label("warn", "", 14, Color(1.0, 0.92, 0.65), 16)
 	hud_hazard_lbl = haz_row.get_child(1) as Label
 	haz_p.add_child(haz_row); haz_p.visible = false; bar2.add_child(haz_p)
 	tl.add_child(bar2)
 
 	# Top-Center Stunt Banner
-	hud_stunt_box = UiTheme.make_panel(Color(0.06, 0.10, 0.18, 0.90), Color(1.0, 0.78, 0.18, 0.85), 16, 10)
+	hud_stunt_box = UiTheme.make_panel(Color(0.06, 0.10, 0.18, 0.92), Color(1.0, 0.78, 0.18, 0.88), 16, 10)
 	hud_stunt_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	hud_stunt_box.offset_top = 114; hud_stunt_box.offset_left = -180; hud_stunt_box.offset_right = 180
+	hud_stunt_box.offset_top = 114; hud_stunt_box.offset_left = -190; hud_stunt_box.offset_right = 190
 	var sv := VBoxContainer.new()
-	hud_stunt_title = UiTheme.make_label("", 20, Color(1.0, 0.85, 0.24), HORIZONTAL_ALIGNMENT_CENTER)
-	hud_stunt_sub = UiTheme.make_label("", 14, Color(0.85, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+	hud_stunt_title = UiTheme.make_label("", 22, Color(1.0, 0.85, 0.24), HORIZONTAL_ALIGNMENT_CENTER)
+	hud_stunt_sub = UiTheme.make_label("", 15, Color(0.85, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
 	sv.add_child(hud_stunt_title); sv.add_child(hud_stunt_sub)
 	hud_stunt_box.add_child(sv); hud_stunt_box.visible = false
 	hud_panel.add_child(hud_stunt_box)
 
-	# Top-Right Utility Controls (3D Camera Toggle + Mute + Restart + Pause)
+	# Top-Right Utility Controls (larger touch targets!)
 	var tr := HBoxContainer.new()
 	tr.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	tr.offset_right = -16; tr.offset_top = 14; tr.offset_left = -380
+	tr.offset_right = -18; tr.offset_top = 14; tr.offset_left = -410
 	tr.alignment = BoxContainer.ALIGNMENT_END
 	tr.add_theme_constant_override("separation", 8)
 	hud_panel.add_child(tr)
 
 	hud_cam_btn = Button.new(); hud_cam_btn.text = "جانبية 3D"
-	UiTheme.set_btn_icon(hud_cam_btn, "camera", 18)
-	UiTheme.style_button(hud_cam_btn, Color(0.06, 0.12, 0.22, 0.86), Color(0.28, 0.78, 0.98, 0.65), Color.WHITE, 14, 10)
+	hud_cam_btn.custom_minimum_size = Vector2(128, 48)
+	UiTheme.set_btn_icon(hud_cam_btn, "camera", 20)
+	UiTheme.style_button(hud_cam_btn, Color(0.06, 0.12, 0.22, 0.88), Color(0.28, 0.78, 0.98, 0.70), Color.WHITE, 15, 12)
 	hud_cam_btn.pressed.connect(_cycle_camera)
 	tr.add_child(hud_cam_btn)
 
 	hud_mute_btn = Button.new()
-	hud_mute_btn.custom_minimum_size = Vector2(46, 42)
-	UiTheme.set_btn_icon(hud_mute_btn, "sound_on", 20)
+	hud_mute_btn.custom_minimum_size = Vector2(52, 48)
+	UiTheme.set_btn_icon(hud_mute_btn, "sound_on", 22)
 	hud_mute_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiTheme.style_button(hud_mute_btn, Color(0.06, 0.10, 0.18, 0.86), Color(1, 1, 1, 0.25), Color.WHITE, 16, 10)
+	UiTheme.style_button(hud_mute_btn, Color(0.06, 0.10, 0.18, 0.88), Color(1, 1, 1, 0.28), Color.WHITE, 16, 12)
 	hud_mute_btn.pressed.connect(func():
 		GameData.save["settings"]["muted"] = not bool(GameData.save["settings"]["muted"])
 		GameData.persist()
@@ -1492,60 +1487,68 @@ func _build_hud_ui() -> void:
 	tr.add_child(hud_mute_btn)
 
 	var rst := Button.new()
-	rst.custom_minimum_size = Vector2(46, 42)
-	UiTheme.set_btn_icon(rst, "restart", 20)
+	rst.custom_minimum_size = Vector2(52, 48)
+	UiTheme.set_btn_icon(rst, "restart", 22)
 	rst.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiTheme.style_button(rst, Color(0.06, 0.10, 0.18, 0.86), Color(1, 1, 1, 0.25), Color.WHITE, 16, 10)
+	UiTheme.style_button(rst, Color(0.06, 0.10, 0.18, 0.88), Color(1, 1, 1, 0.28), Color.WHITE, 16, 12)
 	rst.pressed.connect(_start_race)
 	tr.add_child(rst)
 
 	var pause_b := Button.new()
-	pause_b.custom_minimum_size = Vector2(46, 42)
-	UiTheme.set_btn_icon(pause_b, "pause", 18)
+	pause_b.custom_minimum_size = Vector2(52, 48)
+	UiTheme.set_btn_icon(pause_b, "pause", 20)
 	pause_b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiTheme.style_button(pause_b, Color(0.06, 0.10, 0.18, 0.86), Color(1, 1, 1, 0.25), Color.WHITE, 16, 10)
+	UiTheme.style_button(pause_b, Color(0.06, 0.10, 0.18, 0.88), Color(1, 1, 1, 0.28), Color.WHITE, 16, 12)
 	pause_b.pressed.connect(func(): _set_phase(Phase.PAUSED))
 	tr.add_child(pause_b)
 
-	# Bottom-Left: BRAKE Multi-Touch Pedal
+	# Bottom-Left: BIG Ergonomic BRAKE Multi-Touch Racing Pedal (208x152 px!)
 	var brake_btn := Button.new(); brake_btn.text = "فرامل"
 	brake_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	brake_btn.offset_left = 22; brake_btn.offset_bottom = -20; brake_btn.offset_right = 158; brake_btn.offset_top = -132
-	UiTheme.style_button(brake_btn, Color(0.10, 0.14, 0.22, 0.88), Color(0.95, 0.32, 0.36, 0.85), Color.WHITE, 22, 18)
+	brake_btn.offset_left = 28; brake_btn.offset_bottom = -22; brake_btn.offset_right = 236; brake_btn.offset_top = -174
+	UiTheme.style_button(brake_btn, Color(0.42, 0.08, 0.13, 0.90), Color(1.0, 0.34, 0.38, 0.95), Color.WHITE, 28, 22)
 	brake_btn.button_down.connect(func(): _touch_brake = true)
 	brake_btn.button_up.connect(func(): _touch_brake = false)
 	hud_panel.add_child(brake_btn)
 
-	# Bottom-Center: Digital 3D Speedometer
-	var sp_p := UiTheme.make_panel(Color(0.04, 0.08, 0.14, 0.85), Color(0.28, 0.78, 0.98, 0.5), 18, 10)
+	# Bottom-Center: Digital 3D Speedometer + Live RPM Bar
+	var sp_p := UiTheme.make_panel(Color(0.04, 0.08, 0.14, 0.88), Color(0.28, 0.78, 0.98, 0.60), 18, 10)
 	sp_p.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	sp_p.offset_left = -96; sp_p.offset_right = 96; sp_p.offset_bottom = -20; sp_p.offset_top = -88
-	hud_speed_lbl = UiTheme.make_label("0 KM/H", 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	sp_p.offset_left = -112; sp_p.offset_right = 112; sp_p.offset_bottom = -22; sp_p.offset_top = -104
+	var sp_v := VBoxContainer.new(); sp_v.add_theme_constant_override("separation", 5)
+	hud_speed_lbl = UiTheme.make_label("0 KM/H", 28, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	hud_speed_lbl.text_direction = Control.TEXT_DIRECTION_LTR
-	sp_p.add_child(hud_speed_lbl)
+	sp_v.add_child(hud_speed_lbl)
+	hud_rpm_bar = ProgressBar.new(); hud_rpm_bar.custom_minimum_size = Vector2(180, 10); hud_rpm_bar.show_percentage = false
+	hud_rpm_bar.add_theme_stylebox_override("background", UiTheme.panel_box(Color(0.08, 0.12, 0.18, 0.9), Color(1, 1, 1, 0.12), 5, 1, 0))
+	hud_rpm_bar.add_theme_stylebox_override("fill", UiTheme.panel_box(Color(0.22, 0.86, 1.0), Color(0.6, 0.98, 1.0), 5, 0, 0))
+	sp_v.add_child(hud_rpm_bar)
+	sp_p.add_child(sp_v)
 	hud_panel.add_child(sp_p)
 
-	# Bottom-Right: NITRO + GAS Multi-Touch Pedals
+	# Bottom-Right: BIG Ergonomic NITRO (154x116) + GAS (208x152) Multi-Touch Racing Pedals!
 	var nitro_btn := Button.new(); nitro_btn.text = "نيترو"
-	UiTheme.set_btn_icon(nitro_btn, "nitro", 20)
+	UiTheme.set_btn_icon(nitro_btn, "nitro", 24)
 	nitro_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	nitro_btn.offset_right = -172; nitro_btn.offset_left = -290; nitro_btn.offset_bottom = -20; nitro_btn.offset_top = -114
-	UiTheme.style_button(nitro_btn, Color(0.06, 0.34, 0.56, 0.90), Color(0.25, 0.86, 1.0, 0.9), Color.WHITE, 18, 16)
+	nitro_btn.offset_right = -252; nitro_btn.offset_left = -406; nitro_btn.offset_bottom = -22; nitro_btn.offset_top = -138
+	UiTheme.style_button(nitro_btn, Color(0.06, 0.34, 0.58, 0.92), Color(0.28, 0.88, 1.0, 0.95), Color.WHITE, 21, 18)
 	nitro_btn.button_down.connect(func(): _touch_nitro = true)
 	nitro_btn.button_up.connect(func(): _touch_nitro = false)
 	hud_panel.add_child(nitro_btn)
 
 	hud_nitro_bar = ProgressBar.new()
 	hud_nitro_bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	hud_nitro_bar.offset_right = -182; hud_nitro_bar.offset_left = -280; hud_nitro_bar.offset_bottom = -28; hud_nitro_bar.offset_top = -38
+	hud_nitro_bar.offset_right = -266; hud_nitro_bar.offset_left = -392; hud_nitro_bar.offset_bottom = -32; hud_nitro_bar.offset_top = -44
 	hud_nitro_bar.show_percentage = false
 	hud_nitro_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_nitro_bar.add_theme_stylebox_override("background", UiTheme.panel_box(Color(0.04, 0.12, 0.22, 0.9), Color(1, 1, 1, 0.15), 5, 1, 0))
+	hud_nitro_bar.add_theme_stylebox_override("fill", UiTheme.panel_box(Color(0.24, 0.90, 1.0), Color(0.7, 0.98, 1.0), 5, 0, 0))
 	hud_panel.add_child(hud_nitro_bar)
 
 	var gas_btn := Button.new(); gas_btn.text = "بنزين"
 	gas_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	gas_btn.offset_right = -22; gas_btn.offset_left = -158; gas_btn.offset_bottom = -20; gas_btn.offset_top = -132
-	UiTheme.style_button(gas_btn, Color(0.08, 0.64, 0.44, 0.92), Color(0.32, 0.98, 0.72, 0.95), Color(0.02, 0.08, 0.06), 22, 18)
+	gas_btn.offset_right = -28; gas_btn.offset_left = -236; gas_btn.offset_bottom = -22; gas_btn.offset_top = -174
+	UiTheme.style_button(gas_btn, Color(0.07, 0.56, 0.36, 0.92), Color(0.32, 0.98, 0.72, 0.98), Color.WHITE, 28, 22)
 	gas_btn.button_down.connect(func(): _touch_gas = true)
 	gas_btn.button_up.connect(func(): _touch_gas = false)
 	hud_panel.add_child(gas_btn)
@@ -1554,6 +1557,9 @@ func _update_hud() -> void:
 	var fuel_pct := int(round((sim.fuel / maxf(1.0, sim.max_fuel)) * 100.0))
 	hud_fuel_lbl.text = "وقود %d%%" % fuel_pct
 	hud_fuel_bar.value = fuel_pct
+	var f_col := Color(0.14, 0.84, 0.54) if fuel_pct > 40 else (Color(0.98, 0.72, 0.12) if fuel_pct > 20 else Color(0.96, 0.24, 0.28))
+	hud_fuel_bar.add_theme_stylebox_override("fill", UiTheme.panel_box(f_col, f_col.lightened(0.2), 6, 0, 0))
+
 	var b: Dictionary = GameData.BIOMES[GameData.save["selected_biome"]]
 	var st_len := int(b["stage_length"])
 	hud_dist_lbl.text = ("%dm / %dm" % [sim.distance_m, st_len]) if terrain.has_finish else ("%dm" % sim.distance_m)
@@ -1564,11 +1570,6 @@ func _update_hud() -> void:
 	var v: Dictionary = GameData.VEHICLES[GameData.save["selected_vehicle"]]
 	var p_name := String(v["perk_name"])
 	hud_perk_lbl.text = (p_name + " ×" + str(sim.rollcage_charges)) if sim.rollcage_charges > 0 else p_name
-
-	(hud_rival_lbl.get_parent() as Control).visible = sim.rival_active
-	if sim.rival_active:
-		var delta := int(round(sim.pos.x - sim.rival_x))
-		hud_rival_lbl.text = "المنافس " + ("+" if delta >= 0 else "") + str(delta) + "m"
 
 	(hud_combo_lbl.get_parent() as Control).visible = sim.combo_mult >= 2
 	if sim.combo_mult >= 2:
@@ -1591,64 +1592,70 @@ func _update_hud() -> void:
 	var spd := int(round(sim.speed_kmh))
 	hud_speed_lbl.text = str(spd) + " KM/H"
 	hud_speed_lbl.add_theme_color_override("font_color", Color(0.32, 0.90, 1.0) if (sim.nitro_active or spd >= 135) else (Color(1.0, 0.82, 0.24) if spd >= 85 else Color.WHITE))
+	hud_rpm_bar.value = sim.rpm * 100.0
 	hud_nitro_bar.value = sim.nitro_charge * 100.0
 
 	var cam_labels := ["جانبية 3D", "خلفية 3D", "قمرة 3D"]
 	hud_cam_btn.text = cam_labels[camera_mode]
-	UiTheme.set_btn_icon(hud_mute_btn, "sound_off" if bool(GameData.save["settings"]["muted"]) else "sound_on", 20)
+	UiTheme.set_btn_icon(hud_mute_btn, "sound_off" if bool(GameData.save["settings"]["muted"]) else "sound_on", 22)
 	hud_mute_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-# Automated Visual Verification Pass (runs only when --capture CLI arg is passed)
+# Automated Physics Audit & Visual Verification Pass (runs only when --capture CLI arg is passed)
 func _run_visual_capture_suite() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
-	# 1. Highlands 3D Title (direct before/after comparison with phone screenshot!)
+	# 1. Highlands 3D Title (Alpine Chalets + Deep Pines + Upgraded Buggy!)
 	GameData.save["selected_biome"] = "highlands"
 	GameData.save["selected_vehicle"] = "buggy"
 	GameData.save["selected_mode"] = "stages"
 	_rebuild_scene_for_selection()
 	_set_phase(Phase.TITLE)
 	for _i in range(4): await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png("/tmp/godot_v41_highlands_title.png")
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_v42_highlands_title.png")
 
-	# 2. Baghdad Golden Sunset 3D Title
+	# 2. Baghdad 3D Title (Arched Mosque + Heritage House + Cyber GT!)
 	GameData.save["selected_biome"] = "baghdad"
 	GameData.save["selected_vehicle"] = "cyber_gt"
 	GameData.save["selected_mode"] = "hazards"
 	_rebuild_scene_for_selection()
 	_set_phase(Phase.TITLE)
 	for _i in range(4): await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png("/tmp/godot_v41_baghdad_title.png")
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_v42_baghdad_title.png")
 
-	# 3. Enclosed 3D AAA Garage Studio Showroom (Titan 6x6!)
-	GameData.save["selected_vehicle"] = "titan_6x6"
-	_rebuild_scene_for_selection()
-	_garage_yaw = 0.65
-	_garage_pitch = 0.24
-	_set_phase(Phase.GARAGE)
-	for _i in range(5): await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png("/tmp/godot_v41_garage_studio.png")
-
-	# 4. Tokyo Midnight Expressway 3D Race (Illuminated Skyscrapers + Streetlamps + Headlights!)
-	GameData.save["selected_biome"] = "tokyo"
-	GameData.save["selected_vehicle"] = "cyber_gt"
-	GameData.save["selected_mode"] = "hazards"
+	# 3. Physics Stress Audit + Live Side Race Screenshot (verify ZERO clipping & ZERO wild nose-lift!)
+	GameData.save["selected_biome"] = "highlands"
+	GameData.save["selected_vehicle"] = "buggy"
+	GameData.save["selected_mode"] = "stages"
 	camera_mode = 0
 	_start_race()
-	in_gas = true; in_nitro = true
-	for _i in range(18): await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png("/tmp/godot_v41_tokyo_side.png")
+	var wr := float(GameData.VEHICLES["buggy"]["wheel_r"])
+	var wb := float(GameData.VEHICLES["buggy"]["wheelbase"]) * 0.5
+	var min_clear := 999.0
+	var max_pitch_err := 0.0
+	for _step_i in range(180):
+		terrain.ensure_generated(sim.pos.x + 115.0)
+		sim.step(1.0 / 60.0, true, false, false, terrain, "stages")
+		var ca := cos(sim.angle); var sa := sin(sim.angle)
+		var r_clr := (sim.pos.y - sa * wb - wr) - terrain.get_surface_y(sim.pos.x - ca * wb)
+		var f_clr := (sim.pos.y + sa * wb - wr) - terrain.get_surface_y(sim.pos.x + ca * wb)
+		min_clear = minf(min_clear, minf(r_clr, f_clr))
+		if not sim.airborne:
+			var g_r := terrain.get_surface_y(sim.pos.x - ca * wb)
+			var g_f := terrain.get_surface_y(sim.pos.x + ca * wb)
+			var slope := atan2(g_f - g_r, wb * 2.0)
+			max_pitch_err = maxf(max_pitch_err, absf(wrapf(sim.angle - slope, -PI, PI)))
+	_sync_3d_vehicles(0.016)
+	_update_hud()
+	for _i in range(4): await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_v42_race_side.png")
+	print("PHYSICS_AUDIT x=%.1fm speed=%.1f min_wheel_clearance=%.4f max_ground_pitch_err=%.4f crashed=%s" % [sim.pos.x, sim.speed_kmh, min_clear, max_pitch_err, str(sim.crashed)])
 
-	# 5. Highlands Dynamic 3D Chase Camera (PBR Asphalt Highway + Snow-Capped Alpine Ridges!)
-	GameData.save["selected_biome"] = "highlands"
-	GameData.save["selected_vehicle"] = "rally"
-	GameData.save["selected_mode"] = "hazards"
+	# 4. Dynamic 3D Chase Camera (NO Rival Car + Enlarged Pedals + Completed Right Valley!)
 	camera_mode = 1
-	_start_race()
-	in_gas = true; in_nitro = false
-	for _i in range(14): await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png("/tmp/godot_v41_highlands_chase.png")
+	_update_hud()
+	for _i in range(8): await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("/tmp/godot_v42_race_chase.png")
 
 	print("GODOT_CAPTURE_OK")
 	get_tree().quit()

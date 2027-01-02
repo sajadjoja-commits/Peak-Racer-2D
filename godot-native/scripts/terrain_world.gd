@@ -106,9 +106,9 @@ func setup(b_id: String, mode: String) -> void:
 	_mat_lamp_glow = _std_mat(Color(1.0, 0.92, 0.68), 0.1, 0.1, Color(1.0, 0.84, 0.45) if b_id != "tokyo" else Color(0.32, 0.90, 1.0), 3.2)
 
 	var is_snow := (b_id == "snow")
-	_mat_foliage_a = _std_mat(Color(0.72, 0.82, 0.88) if is_snow else Color(0.11, 0.34, 0.14), 0.02, 0.88)
-	_mat_foliage_b = _std_mat(Color(0.86, 0.92, 0.97) if is_snow else Color(0.17, 0.44, 0.17), 0.02, 0.85)
-	_mat_bark = _std_mat(Color(0.30, 0.20, 0.12), 0.02, 0.94)
+	_mat_foliage_a = _std_mat(Color(0.70, 0.80, 0.88) if is_snow else Color(0.06, 0.24, 0.10), 0.02, 0.90)
+	_mat_foliage_b = _std_mat(Color(0.86, 0.93, 0.98) if is_snow else Color(0.11, 0.34, 0.13), 0.02, 0.86)
+	_mat_bark = _std_mat(Color(0.24, 0.15, 0.08), 0.02, 0.95)
 
 	generated_up_to = -30.0
 	_next_coin_x = 18.0
@@ -128,16 +128,16 @@ func _configure_mountain_shader(b_id: String, b: Dictionary) -> void:
 	_mat_mountain.set_shader_parameter("lava_glow", 0.0)
 	match b_id:
 		"highlands":
-			_mat_mountain.set_shader_parameter("base_color", Color(0.17, 0.40, 0.15))
-			_mat_mountain.set_shader_parameter("rock_color", Color(0.34, 0.35, 0.38))
+			_mat_mountain.set_shader_parameter("base_color", Color(0.11, 0.29, 0.11))
+			_mat_mountain.set_shader_parameter("rock_color", Color(0.24, 0.26, 0.30))
 			_mat_mountain.set_shader_parameter("peak_color", Color(0.92, 0.96, 1.0))
-			_mat_mountain.set_shader_parameter("peak_height", 15.0)
-			_mat_mountain.set_shader_parameter("peak_blend", 0.88)
-		"kurdistan":
-			_mat_mountain.set_shader_parameter("base_color", Color(0.24, 0.38, 0.18))
-			_mat_mountain.set_shader_parameter("rock_color", Color(0.42, 0.37, 0.33))
-			_mat_mountain.set_shader_parameter("peak_color", Color(0.94, 0.96, 1.0))
 			_mat_mountain.set_shader_parameter("peak_height", 14.0)
+			_mat_mountain.set_shader_parameter("peak_blend", 0.90)
+		"kurdistan":
+			_mat_mountain.set_shader_parameter("base_color", Color(0.16, 0.30, 0.13))
+			_mat_mountain.set_shader_parameter("rock_color", Color(0.32, 0.28, 0.25))
+			_mat_mountain.set_shader_parameter("peak_color", Color(0.94, 0.96, 1.0))
+			_mat_mountain.set_shader_parameter("peak_height", 13.0)
 			_mat_mountain.set_shader_parameter("peak_blend", 0.95)
 		"desert", "cairo":
 			_mat_mountain.set_shader_parameter("base_color", Color(0.80, 0.60, 0.32))
@@ -456,8 +456,17 @@ func _build_background_landscape_chunk(x0: float, x1: float) -> void:
 			st.add_vertex(p00); st.add_vertex(p11); st.add_vertex(p10)
 			st.add_vertex(p00); st.add_vertex(p01); st.add_vertex(p11)
 
-	# Right-side lower valley floor below foreground cliff (invisible in Side 2.5D, completes vista in Chase 3D & Cockpit 3D!)
-	var rz_rows: Array[float] = [4.4, 14.0, 32.0, 68.0, 115.0]
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _mat_mountain
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+	# Right-side smooth valley floor below foreground cliff (completes Chase 3D & Cockpit 3D vista seamlessly!)
+	var st_r := SurfaceTool.new()
+	st_r.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rz_rows: Array[float] = [4.4, 16.0, 38.0, 75.0, 125.0]
 	for ix in range(cols):
 		var xa := x0 + float(ix) * x_step
 		var xb := minf(x1, xa + x_step)
@@ -466,21 +475,20 @@ func _build_background_landscape_chunk(x0: float, x1: float) -> void:
 		for iz in range(rz_rows.size() - 1):
 			var za := rz_rows[iz]
 			var zb := rz_rows[iz + 1]
-			var da := -6.2 - (za - 4.4) * 0.16 + sin(xa * 0.04 + za * 0.05) * 1.4
-			var db := -6.2 - (zb - 4.4) * 0.16 + sin(xb * 0.04 + zb * 0.05) * 1.4
-			var p00 := Vector3(xa, gya + da, za)
-			var p10 := Vector3(xb, gyb + da, za)
-			var p11 := Vector3(xb, gyb + db, zb)
-			var p01 := Vector3(xa, gya + db, zb)
-			st.add_vertex(p00); st.add_vertex(p10); st.add_vertex(p11)
-			st.add_vertex(p00); st.add_vertex(p11); st.add_vertex(p01)
-
-	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = _mat_mountain
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+			var da := -6.2 - (za - 4.4) * 0.14 + sin(xa * 0.035 + za * 0.04) * 1.1
+			var db := -6.2 - (zb - 4.4) * 0.14 + sin(xb * 0.035 + zb * 0.04) * 1.1
+			st_r.set_uv(Vector2(xa * 0.1, za * 0.1)); st_r.add_vertex(Vector3(xa, gya + da, za))
+			st_r.set_uv(Vector2(xb * 0.1, za * 0.1)); st_r.add_vertex(Vector3(xb, gyb + da, za))
+			st_r.set_uv(Vector2(xb * 0.1, zb * 0.1)); st_r.add_vertex(Vector3(xb, gyb + db, zb))
+			st_r.set_uv(Vector2(xa * 0.1, za * 0.1)); st_r.add_vertex(Vector3(xa, gya + da, za))
+			st_r.set_uv(Vector2(xb * 0.1, zb * 0.1)); st_r.add_vertex(Vector3(xb, gyb + db, zb))
+			st_r.set_uv(Vector2(xa * 0.1, zb * 0.1)); st_r.add_vertex(Vector3(xa, gya + db, zb))
+	st_r.generate_normals()
+	var mi_r := MeshInstance3D.new()
+	mi_r.mesh = st_r.commit()
+	mi_r.material_override = _mat_verge
+	mi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi_r)
 
 func _spawn_hazards_in_range(x0: float, x1: float) -> void:
 	var is_haz := (game_mode == "hazards")
@@ -743,25 +751,41 @@ func _add_palm_tree(parent: Node3D, pos: Vector3, scale_f := 1.0) -> void:
 		f2.rotation.z = -0.68
 		frond_root.add_child(f2)
 
+func _add_alpine_chalet(parent: Node3D, pos: Vector3, mat_wall: Material, mat_roof: Material, mat_win: Material) -> void:
+	var h := Node3D.new()
+	h.position = pos
+	parent.add_child(h)
+	var base := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(5.6, 3.4, 4.4)
+	base.mesh = bm; base.material_override = mat_wall; base.position.y = 1.7; h.add_child(base)
+	var roof := MeshInstance3D.new(); var rm := CylinderMesh.new()
+	rm.top_radius = 0.08; rm.bottom_radius = 4.2; rm.height = 2.6; rm.radial_segments = 4
+	roof.mesh = rm; roof.material_override = mat_roof; roof.position.y = 4.65; roof.rotation_degrees.y = 45.0; h.add_child(roof)
+	for wx: float in [-1.5, 0.0, 1.5]:
+		var win := MeshInstance3D.new(); var wm := BoxMesh.new(); wm.size = Vector3(0.75, 0.95, 0.14)
+		win.mesh = wm; win.material_override = mat_win; win.position = Vector3(wx, 1.9, 2.22); h.add_child(win)
+
 func _spawn_landmarks_in_range(x0: float, x1: float) -> void:
 	var b: Dictionary = GameData.BIOMES[biome_id]
 	var lm: String = b["landmark"]
 	var mat_gold := _std_mat(Color(0.96, 0.78, 0.22), 0.88, 0.18, Color(0.96, 0.74, 0.16), 0.35)
 	var mat_turq := _std_mat(Color(0.08, 0.62, 0.74), 0.45, 0.26, Color(0.06, 0.52, 0.66), 0.25)
 	var mat_stone := PbrMaterials.get_limestone_material()
+	var mat_dark_arch := _std_mat(Color(0.14, 0.10, 0.08), 0.05, 0.92)
+	var mat_warm_win := _std_mat(Color(1.0, 0.86, 0.46), 0.1, 0.15, Color(1.0, 0.76, 0.30), 2.0)
+	var mat_roof_red := _std_mat(Color(0.62, 0.22, 0.14), 0.08, 0.78)
+	var mat_roof_snow := _std_mat(Color(0.92, 0.96, 1.0), 0.08, 0.65)
 	var mat_neon := _std_mat(b["accent"], 0.2, 0.15, b["accent"], 2.8)
 	var mat_sky := PbrMaterials.get_skyscraper_material(biome_id, b["accent"]) if lm in ["dubai", "tokyo"] else null
 
 	while _next_landmark_x < x1:
 		var lx := _next_landmark_x
 		_next_landmark_x += 12.0 + fmod(absf(lx) * 3.1, 10.0)
-		var z_bg := -8.5 - fmod(absf(lx) * 2.3, 18.0)
+		var z_bg := -9.0 - fmod(absf(lx) * 2.3, 18.0)
 		var ly := _mountain_height(lx, z_bg)
 		var prop := Node3D.new()
 		prop.position = Vector3(lx, ly - 0.3, z_bg)
 		add_child(prop)
 
-		# Always scatter natural roadside boulders near the back verge for foreground richness
 		if int(absf(lx)) % 2 == 0:
 			var rz := -5.4 - fmod(absf(lx) * 1.7, 2.2)
 			var rk := MeshInstance3D.new()
@@ -774,21 +798,36 @@ func _spawn_landmarks_in_range(x0: float, x1: float) -> void:
 
 		if lm == "baghdad":
 			if (lx >= 2.0 and lx <= 20.0) or int(absf(lx)) % 3 == 0:
-				# Monumental Baghdad Abbasid Mosque with limestone facade, turquoise archway, ribbed golden dome & minaret!
-				var base := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(9.5, 5.4, 6.8)
-				base.mesh = bm; base.material_override = mat_stone; base.position.y = 2.7; prop.add_child(base)
-				var arch_band := MeshInstance3D.new(); var abm := BoxMesh.new(); abm.size = Vector3(9.7, 0.65, 7.0)
-				arch_band.mesh = abm; arch_band.material_override = mat_turq; arch_band.position.y = 5.2; prop.add_child(arch_band)
-				var dome := MeshInstance3D.new(); var sm := SphereMesh.new(); sm.radius = 3.4; sm.height = 6.2; sm.radial_segments = 16
-				dome.mesh = sm; dome.material_override = mat_gold; dome.position.y = 6.2; prop.add_child(dome)
-				var finial := MeshInstance3D.new(); var fm := CylinderMesh.new(); fm.top_radius = 0.06; fm.bottom_radius = 0.16; fm.height = 1.8
-				finial.mesh = fm; finial.material_override = mat_gold; finial.position.y = 9.9; prop.add_child(finial)
-				var minr := MeshInstance3D.new(); var cm := CylinderMesh.new(); cm.top_radius = 0.48; cm.bottom_radius = 0.88; cm.height = 14.5
-				minr.mesh = cm; minr.material_override = mat_stone; minr.position = Vector3(5.8, 7.2, 0.4); prop.add_child(minr)
-				var balc := MeshInstance3D.new(); var blm := CylinderMesh.new(); blm.top_radius = 0.95; blm.bottom_radius = 0.72; blm.height = 0.85
-				balc.mesh = blm; balc.material_override = mat_turq; balc.position = Vector3(5.8, 11.4, 0.4); prop.add_child(balc)
-				var tip := MeshInstance3D.new(); var tm := SphereMesh.new(); tm.radius = 0.68; tm.height = 1.6
-				tip.mesh = tm; tip.material_override = mat_gold; tip.position = Vector3(5.8, 14.8, 0.4); prop.add_child(tip)
+				# Monumental Baghdad Abbasid Mosque with recessed dark arch portal, lit arched windows, turquoise mosaic band, golden dome & minaret!
+				var base := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(10.0, 5.6, 6.8)
+				base.mesh = bm; base.material_override = mat_stone; base.position.y = 2.8; prop.add_child(base)
+				var portal := MeshInstance3D.new(); var ptm := BoxMesh.new(); ptm.size = Vector3(2.2, 3.2, 0.25)
+				portal.mesh = ptm; portal.material_override = mat_dark_arch; portal.position = Vector3(0.0, 1.6, 3.42); prop.add_child(portal)
+				for wx: float in [-3.4, -2.0, 2.0, 3.4]:
+					var aw := MeshInstance3D.new(); var awm := BoxMesh.new(); awm.size = Vector3(0.85, 1.5, 0.22)
+					aw.mesh = awm; aw.material_override = mat_warm_win; aw.position = Vector3(wx, 2.8, 3.42); prop.add_child(aw)
+				var arch_band := MeshInstance3D.new(); var abm := BoxMesh.new(); abm.size = Vector3(10.2, 0.70, 7.0)
+				arch_band.mesh = abm; arch_band.material_override = mat_turq; arch_band.position.y = 5.4; prop.add_child(arch_band)
+				var dome := MeshInstance3D.new(); var sm := SphereMesh.new(); sm.radius = 3.5; sm.height = 6.4; sm.radial_segments = 18
+				dome.mesh = sm; dome.material_override = mat_gold; dome.position.y = 6.4; prop.add_child(dome)
+				var finial := MeshInstance3D.new(); var fm := CylinderMesh.new(); fm.top_radius = 0.06; fm.bottom_radius = 0.16; fm.height = 1.9
+				finial.mesh = fm; finial.material_override = mat_gold; finial.position.y = 10.2; prop.add_child(finial)
+				var minr := MeshInstance3D.new(); var cm := CylinderMesh.new(); cm.top_radius = 0.50; cm.bottom_radius = 0.90; cm.height = 15.0
+				minr.mesh = cm; minr.material_override = mat_stone; minr.position = Vector3(6.0, 7.5, 0.4); prop.add_child(minr)
+				var balc := MeshInstance3D.new(); var blm := CylinderMesh.new(); blm.top_radius = 1.02; blm.bottom_radius = 0.74; blm.height = 0.90
+				balc.mesh = blm; balc.material_override = mat_turq; balc.position = Vector3(6.0, 11.6, 0.4); prop.add_child(balc)
+				var tip := MeshInstance3D.new(); var tm := SphereMesh.new(); tm.radius = 0.70; tm.height = 1.6
+				tip.mesh = tm; tip.material_override = mat_gold; tip.position = Vector3(6.0, 15.2, 0.4); prop.add_child(tip)
+			elif int(absf(lx)) % 3 == 1:
+				# Terraced Heritage Baghdad House with glowing Mashrabiya balcony & palm!
+				var hb := MeshInstance3D.new(); var hbm := BoxMesh.new(); hbm.size = Vector3(6.2, 4.8, 5.0)
+				hb.mesh = hbm; hb.material_override = mat_stone; hb.position.y = 2.4; prop.add_child(hb)
+				var bal := MeshInstance3D.new(); var bbm := BoxMesh.new(); bbm.size = Vector3(3.4, 1.4, 1.0)
+				bal.mesh = bbm; bal.material_override = _mat_wood; bal.position = Vector3(0.0, 3.2, 2.7); prop.add_child(bal)
+				for wx: float in [-1.0, 0.0, 1.0]:
+					var bw := MeshInstance3D.new(); var bwm := BoxMesh.new(); bwm.size = Vector3(0.55, 0.75, 0.14)
+					bw.mesh = bwm; bw.material_override = mat_warm_win; bw.position = Vector3(wx, 3.2, 3.22); prop.add_child(bw)
+				_add_palm_tree(prop, Vector3(4.5, 0, -1.0), 0.95)
 			else:
 				_add_palm_tree(prop, Vector3.ZERO, 0.95 + fmod(absf(lx) * 0.13, 0.45))
 				_add_palm_tree(prop, Vector3(4.2, 0, -2.5), 0.82)
@@ -797,26 +836,39 @@ func _spawn_landmarks_in_range(x0: float, x1: float) -> void:
 			var w := 4.4 + fmod(absf(lx) * 1.4, 4.2)
 			var bldg := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(w, h, w)
 			bldg.mesh = bm; bldg.material_override = mat_sky; bldg.position.y = h * 0.5; prop.add_child(bldg)
-			# Stepped upper crown + glowing spire + neon roofline band!
 			var crown := MeshInstance3D.new(); var cm := BoxMesh.new(); cm.size = Vector3(w * 0.65, h * 0.25, w * 0.65)
 			crown.mesh = cm; crown.material_override = mat_sky; crown.position.y = h + h * 0.12; prop.add_child(crown)
 			var spire := MeshInstance3D.new(); var spm := CylinderMesh.new(); spm.top_radius = 0.05; spm.bottom_radius = 0.35; spm.height = 7.5
 			spire.mesh = spm; spire.material_override = mat_neon; spire.position.y = h * 1.25 + 3.6; prop.add_child(spire)
 			var strip := MeshInstance3D.new(); var sm := BoxMesh.new(); sm.size = Vector3(w + 0.16, 0.45, w + 0.16)
 			strip.mesh = sm; strip.material_override = mat_neon; strip.position.y = h - 0.5; prop.add_child(strip)
+			# Highway overhead gantry arch spanning the night expressway every ~45m!
+			if lx > 18.0 and int(absf(lx)) % 4 == 0:
+				var gy := get_ground_y(lx)
+				var gantry := Node3D.new(); gantry.position = Vector3(lx, gy, 0); add_child(gantry)
+				for side: float in [-1.0, 1.0]:
+					var gp := MeshInstance3D.new(); var gpm := BoxMesh.new(); gpm.size = Vector3(0.32, 6.2, 0.32)
+					gp.mesh = gpm; gp.material_override = _mat_rail; gp.position = Vector3(0, 3.1, side * (ROAD_HALF_WIDTH + 0.6)); gantry.add_child(gp)
+				var gbar := MeshInstance3D.new(); var gbm := BoxMesh.new(); gbm.size = Vector3(0.45, 0.72, (ROAD_HALF_WIDTH + 0.8) * 2.0)
+				gbar.mesh = gbm; gbar.material_override = _mat_rail; gbar.position = Vector3(0, 6.2, 0); gantry.add_child(gbar)
+				var gsign := MeshInstance3D.new(); var gsm := BoxMesh.new(); gsm.size = Vector3(0.52, 0.42, 3.6)
+				gsign.mesh = gsm; gsign.material_override = mat_neon; gsign.position = Vector3(0, 6.2, 0); gantry.add_child(gsign)
 		elif lm == "cairo":
-			if int(absf(lx)) % 2 == 0:
+			if (lx >= 2.0 and lx <= 20.0) or int(absf(lx)) % 2 == 0:
 				var pyr := MeshInstance3D.new(); var cm := CylinderMesh.new()
-				var ph := 15.0 + fmod(absf(lx) * 2.1, 10.0)
-				cm.top_radius = 0.08; cm.bottom_radius = ph * 0.85; cm.height = ph; cm.radial_segments = 4
+				var ph := 17.0 + fmod(absf(lx) * 2.1, 9.0)
+				cm.top_radius = 0.08; cm.bottom_radius = ph * 0.88; cm.height = ph; cm.radial_segments = 4
 				pyr.mesh = cm; pyr.material_override = mat_stone; pyr.position.y = ph * 0.46; pyr.rotation_degrees.y = 45.0
 				prop.add_child(pyr)
+				var pyr2 := MeshInstance3D.new(); var cm2 := CylinderMesh.new()
+				cm2.top_radius = 0.06; cm2.bottom_radius = ph * 0.52; cm2.height = ph * 0.62; cm2.radial_segments = 4
+				pyr2.mesh = cm2; pyr2.material_override = mat_stone; pyr2.position = Vector3(ph * 0.85, ph * 0.28, -5.0); pyr2.rotation_degrees.y = 45.0
+				prop.add_child(pyr2)
 			else:
 				_add_palm_tree(prop, Vector3.ZERO, 1.05)
 		elif lm == "desert" or lm == "mesas":
 			_add_palm_tree(prop, Vector3.ZERO, 0.9)
 		elif lm == "volcano":
-			# Glowing volcanic fumarole spire
 			var sp_r := MeshInstance3D.new(); var cm := CylinderMesh.new()
 			cm.top_radius = 1.4; cm.bottom_radius = 4.5; cm.height = 9.0; cm.radial_segments = 7
 			sp_r.mesh = cm; sp_r.material_override = _mat_boulder; sp_r.position.y = 4.2; prop.add_child(sp_r)
@@ -824,12 +876,17 @@ func _spawn_landmarks_in_range(x0: float, x1: float) -> void:
 			gm.top_radius = 1.2; gm.bottom_radius = 1.2; gm.height = 0.6
 			glow.mesh = gm; glow.material_override = _mat_lava; glow.position.y = 8.7; prop.add_child(glow)
 		else:
-			# Lush Multi-Tier Evergreen Pine Clusters lining the valley & foothills!
+			# Alpine Mountain Chalets + Rich Multi-Tier Evergreen Pine Forests!
 			var sc := 0.85 + fmod(absf(lx) * 0.17, 0.55)
-			_add_pine_tree(prop, Vector3.ZERO, sc)
-			_add_pine_tree(prop, Vector3(3.4, 0.1, -3.2), sc * 0.85)
-			if int(absf(lx)) % 2 == 0:
-				_add_pine_tree(prop, Vector3(-2.8, -0.2, 1.8), sc * 0.72)
+			if (lx >= 6.0 and lx <= 22.0) or int(absf(lx)) % 4 == 0:
+				_add_alpine_chalet(prop, Vector3(0.0, 0.0, -1.5), _mat_wood, mat_roof_snow if lm == "snow" else mat_roof_red, mat_warm_win)
+				_add_pine_tree(prop, Vector3(-4.6, 0.0, 0.8), sc)
+				_add_pine_tree(prop, Vector3(4.8, 0.1, -1.0), sc * 0.9)
+			else:
+				_add_pine_tree(prop, Vector3.ZERO, sc)
+				_add_pine_tree(prop, Vector3(3.4, 0.1, -3.2), sc * 0.85)
+				if int(absf(lx)) % 2 == 0:
+					_add_pine_tree(prop, Vector3(-2.8, -0.2, 1.8), sc * 0.72)
 
 func _spawn_finish_arch(fx: float) -> void:
 	var fy := get_surface_y(fx)

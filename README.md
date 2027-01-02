@@ -6,8 +6,8 @@
 
 يمكنك تحميل أحدث ملف **APK** وتثبيته مباشرة على هاتفك الأندرويد من داخل المستودع:
 
-- **[⬇️ تحميل مباشر لملف Peak-Racer-2D-v4.1.0.apk (نسخة Godot 4.3 3D الواقعية PBR الموقّعة)](https://github.com/sajadjoja-commits/Peak-Racer-2D/raw/main/releases/Peak-Racer-2D-v4.1.0.apk)**
-- **[📦 ملف الرفع الرسمي لمتجر Google Play (`Peak-Racer-2D-v4.1.0.aab`)](https://github.com/sajadjoja-commits/Peak-Racer-2D/raw/main/releases/Peak-Racer-2D-v4.1.0.aab)**
+- **[⬇️ تحميل مباشر لملف Peak-Racer-2D-v4.2.0.apk (نسخة Godot 4.3 3D الواقعية الموقّعة)](https://github.com/sajadjoja-commits/Peak-Racer-2D/raw/main/releases/Peak-Racer-2D-v4.2.0.apk)**
+- **[📦 ملف الرفع الرسمي لمتجر Google Play (`Peak-Racer-2D-v4.2.0.aab`)](https://github.com/sajadjoja-commits/Peak-Racer-2D/raw/main/releases/Peak-Racer-2D-v4.2.0.aab)**
 - 📄 دليل النشر وملف منتجات Play Console: [`docs/GOOGLE_PLAY_PUBLISH_GUIDE.md`](docs/GOOGLE_PLAY_PUBLISH_GUIDE.md) · [`docs/play-console-inapp-products.csv`](docs/play-console-inapp-products.csv)
 
 > **التزامن التلقائي بين الويب والأندرويد:** عند تشغيل `npm run build` يتم مزامنة ملفات نسخة الويب (`dist/`) تلقائياً إلى مشروع الأندرويد (`android/app/src/main/assets/public/`)، ويمكنك بناء APK جديد بأمر واحد عبر `npm run android:apk`.

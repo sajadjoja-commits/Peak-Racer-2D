@@ -43,6 +43,14 @@ touch "$BUILD_DIR/.gdignore"
 rm -rf "$BUILD_DIR/assets"
 find "$BUILD_DIR/res" -name "*.import" -delete 2>/dev/null || true
 
+# Guarantee ZERO Godot robot logos survive in any Android 12+ splash/adaptive icon mipmap!
+for d in "$BUILD_DIR/res"/mipmap*; do
+  [ -d "$d" ] || continue
+  cp -f "$PROJ_DIR/assets/icon.png" "$d/icon.png" 2>/dev/null || true
+  cp -f "$PROJ_DIR/assets/icon_foreground.png" "$d/icon_foreground.png" 2>/dev/null || true
+  cp -f "$PROJ_DIR/assets/icon_background.png" "$d/icon_background.png" 2>/dev/null || true
+done
+
 mkdir -p "$BUILD_DIR/src/com/peakracer/game"
 cp "$PROJ_DIR/native-plugin/PeakRacerNativePlugin.java" "$BUILD_DIR/src/com/peakracer/game/PeakRacerNativePlugin.java"
 
@@ -127,6 +135,8 @@ permissions/internet=true
 permissions/vibrate=true
 screen/immersive_mode=true
 launcher_icons/main_192x192="res://assets/icon.png"
+launcher_icons/adaptive_foreground_432x432="res://assets/icon_foreground.png"
+launcher_icons/adaptive_background_432x432="res://assets/icon_background.png"
 
 [preset.1]
 name="Android AAB"
@@ -154,6 +164,8 @@ permissions/internet=true
 permissions/vibrate=true
 screen/immersive_mode=true
 launcher_icons/main_192x192="res://assets/icon.png"
+launcher_icons/adaptive_foreground_432x432="res://assets/icon_foreground.png"
+launcher_icons/adaptive_background_432x432="res://assets/icon_background.png"
 EOF
 }
 trap cleanup EXIT
@@ -188,6 +200,8 @@ permissions/internet=true
 permissions/vibrate=true
 screen/immersive_mode=true
 launcher_icons/main_192x192="res://assets/icon.png"
+launcher_icons/adaptive_foreground_432x432="res://assets/icon_foreground.png"
+launcher_icons/adaptive_background_432x432="res://assets/icon_background.png"
 
 [preset.1]
 name="Android AAB"
@@ -218,6 +232,8 @@ permissions/internet=true
 permissions/vibrate=true
 screen/immersive_mode=true
 launcher_icons/main_192x192="res://assets/icon.png"
+launcher_icons/adaptive_foreground_432x432="res://assets/icon_foreground.png"
+launcher_icons/adaptive_background_432x432="res://assets/icon_background.png"
 EOF
 
 mkdir -p "$ROOT_DIR/releases"

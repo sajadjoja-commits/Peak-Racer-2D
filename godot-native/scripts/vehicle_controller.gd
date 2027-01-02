@@ -1,9 +1,14 @@
 class_name VehicleController
 extends RefCounted
 
-# Deterministic 6-substep 2.5D/3D spring-damper suspension vehicle physics + stunts + hazards + AI rival.
+# Bulletproof 8-substep 2-Axle Spring-Damper Vehicle Physics with:
+# - Exact hub-midpoint pivot matching 3D VehicleBuilder (zero pitch/offset drift!)
+# - Hard non-penetration wheel floor constraint (car NEVER sinks/clips through road!)
+# - Realistic terrain-following suspension (NO uncontrollable front nose-lift wheelie!)
+# - Crisp mid-air stunt flip control only when genuinely airborne
+# - Solo racing (AI Rival removed per user request)
 
-var pos := Vector2(4.0, 2.5)
+var pos := Vector2(4.0, 2.0) # Exact world-space midpoint of front/rear wheel hubs!
 var vel := Vector2.ZERO
 var angle := 0.0
 var omega := 0.0
@@ -12,6 +17,7 @@ var wheel_spin := 0.0
 var speed_kmh := 0.0
 var rpm := 0.14
 var throttle_smooth := 0.0
+var braking_active := false
 var nitro_charge := 1.0
 var nitro_active := false
 var fuel := 100.0
@@ -42,17 +48,12 @@ var slow_mo_cooldown := 0.0
 var slow_mo_intensity := 0.0
 var current_time_scale := 1.0
 
-# Squash & stretch spring for juicy landings
+# Juicy suspension squash/pitch feel (applied ONLY to visual body_pivot, never destabilizing wheels!)
 var squash_y := 1.0
 var squash_vel := 0.0
-
-# Live 3D AI Rival Car racing in parallel lane (z = -2.1)
-var rival_active := false
-var rival_x := 10.0
-var rival_y := 0.0
-var rival_angle := 0.0
-var rival_vx := 0.0
-var rival_beat_awarded := false
+var body_pitch_vis := 0.0
+var rear_wheel_off := 0.0
+var front_wheel_off := 0.0
 
 var _stats: Dictionary = {}
 var _cfg: Dictionary = {}
@@ -66,15 +67,20 @@ func reset(vehicle_id: String, biome_id: String, game_mode: String, terrain: Ter
 	_biome = GameData.BIOMES[biome_id]
 	_gadget = String(GameData.save.get("equipped_gadget", "nitro"))
 
-	pos = Vector2(4.0, terrain.get_surface_y(4.0) + float(_cfg["wheel_r"]) + 0.35)
+	var wr := float(_cfg["wheel_r"])
+	var wb := float(_cfg["wheelbase"]) * 0.5
+	var g_r := terrain.get_surface_y(4.0 - wb)
+	var g_f := terrain.get_surface_y(4.0 + wb)
+	angle = atan2(g_f - g_r, wb * 2.0)
+	pos = Vector2(4.0, (g_r + g_f) * 0.5 + wr)
 	vel = Vector2.ZERO
-	angle = 0.0
 	omega = 0.0
 	airborne = false
 	wheel_spin = 0.0
 	speed_kmh = 0.0
 	rpm = 0.14
 	throttle_smooth = 0.0
+	braking_active = false
 	nitro_charge = 1.0
 	nitro_active = false
 	max_fuel = float(_stats["max_fuel"])
@@ -104,14 +110,10 @@ func reset(vehicle_id: String, biome_id: String, game_mode: String, terrain: Ter
 	current_time_scale = 1.0
 	squash_y = 1.0
 	squash_vel = 0.0
+	body_pitch_vis = 0.0
+	rear_wheel_off = 0.0
+	front_wheel_off = 0.0
 	_out_of_fuel_timer = 0.0
-
-	rival_active = (game_mode == "stages" or game_mode == "hazards")
-	rival_x = 9.5
-	rival_y = terrain.get_surface_y(rival_x)
-	rival_angle = 0.0
-	rival_vx = 10.0
-	rival_beat_awarded = false
 
 func revive(terrain: TerrainWorld) -> void:
 	crashed = false
@@ -119,9 +121,13 @@ func revive(terrain: TerrainWorld) -> void:
 	fuel = max_fuel
 	time_remaining = maxf(time_remaining, 22.0)
 	_out_of_fuel_timer = 0.0
-	pos.y = terrain.get_surface_y(pos.x) + float(_cfg["wheel_r"]) + 1.2
-	vel = Vector2(6.0, 2.0)
-	angle = 0.0
+	var wr := float(_cfg["wheel_r"])
+	var wb := float(_cfg["wheelbase"]) * 0.5
+	var g_r := terrain.get_surface_y(pos.x - wb)
+	var g_f := terrain.get_surface_y(pos.x + wb)
+	angle = atan2(g_f - g_r, wb * 2.0)
+	pos.y = maxf(terrain.get_surface_y(pos.x), (g_r + g_f) * 0.5) + wr + 0.35
+	vel = Vector2(5.5, 0.5)
 	omega = 0.0
 	shield_timer = 3.2
 	rollcage_charges = int(_stats["rollcage_charges"])
@@ -157,18 +163,26 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 		slow_mo_intensity = lerpf(slow_mo_intensity, 0.0, clampf(dt * 10.0, 0.0, 1.0))
 	current_time_scale = lerpf(1.0, 0.36, slow_mo_intensity)
 
-	var sim_dt := dt * (0.28 if crashed else current_time_scale)
+	var safe_dt := minf(dt, 0.05)
+	var sim_dt := safe_dt * (0.28 if crashed else current_time_scale)
 
-	# Squash-stretch spring
-	squash_vel += (1.0 - squash_y) * 140.0 * dt
-	squash_vel *= exp(-12.0 * dt)
-	squash_y = clampf(squash_y + squash_vel * dt, 0.72, 1.24)
+	# Visual body suspension spring (squash on landing + subtle squat/dive under throttle/brake)
+	squash_vel += (1.0 - squash_y) * 140.0 * safe_dt
+	squash_vel *= exp(-12.0 * safe_dt)
+	squash_y = clampf(squash_y + squash_vel * safe_dt, 0.78, 1.16)
 
 	var can_drive := (not crashed) and (not victory) and (fuel > 0.0)
+	braking_active = can_drive and brake
 	var target_thr := (1.0 if gas else 0.0) - (1.0 if brake else 0.0)
 	if not can_drive:
 		target_thr = 0.0
-	throttle_smooth = lerpf(throttle_smooth, target_thr, clampf(dt * 10.0, 0.0, 1.0))
+	throttle_smooth = lerpf(throttle_smooth, target_thr, clampf(safe_dt * 10.0, 0.0, 1.0))
+
+	# Subtle realistic chassis squat on accel / nose dive on brake (VISUAL ONLY on body_pivot!)
+	var target_vis_pitch := 0.0
+	if not airborne and can_drive:
+		target_vis_pitch = clampf(throttle_smooth * 0.045 + (0.03 if nitro_active else 0.0), -0.045, 0.065)
+	body_pitch_vis = lerpf(body_pitch_vis, target_vis_pitch, clampf(safe_dt * 9.0, 0.0, 1.0))
 
 	# Nitro charge & activation
 	if can_drive and nitro and _gadget == "nitro" and nitro_charge > 0.04:
@@ -180,93 +194,87 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 
 	# Fuel consumption
 	if not crashed and not victory:
-		var burn := (1.15 + (1.45 if gas else 0.0) + (0.9 if nitro_active else 0.0)) * float(_stats["fuel_burn_scale"])
+		var burn := (1.05 + (1.35 if gas else 0.0) + (0.85 if nitro_active else 0.0)) * float(_stats["fuel_burn_scale"])
 		fuel = maxf(0.0, fuel - burn * sim_dt)
 
 	# Time Attack countdown
 	if game_mode == "time_attack" and not crashed and not victory:
-		time_remaining = maxf(0.0, time_remaining - dt)
+		time_remaining = maxf(0.0, time_remaining - safe_dt)
 		if time_remaining <= 0.0:
 			game_over_reason = "time"
 			events["game_over"] = true
 
-	# Multi-substep deterministic 2-wheel spring-damper physics
-	var substeps := 6
+	# 8-Substep Grounded 2-Axle Spring-Damper Physics (ZERO sinking, ZERO uncontrollable wheelie!)
+	var substeps := 8
 	var h := sim_dt / float(substeps)
 	var gravity := float(_biome["gravity"])
 	var grip := float(_stats["grip"]) * float(_biome["grip"])
 	if String(_cfg["perk_id"]) == "snow_crawler" and String(_biome["id"]) == "snow":
 		grip *= 1.32
 	var max_spd := float(_stats["max_speed"]) * (1.36 if nitro_active else 1.0)
-	var accel := float(_stats["accel"]) * (1.65 if nitro_active else 1.0)
+	var accel := float(_stats["accel"]) * (1.60 if nitro_active else 1.0)
 	var wb := float(_cfg["wheelbase"]) * 0.5
 	var wr := float(_cfg["wheel_r"])
+	var susp_k := clampf(float(_stats["suspension"]), 0.85, 1.8)
 
 	var was_airborne := airborne
-	var any_grounded := false
+	var grounded_substeps := 0
+	var max_impact_vy := 0.0
 
 	for _s in range(substeps):
-		# Gravity (+ Glider / Aero Lift reduction while airborne)
+		# Gravity (+ Glider / Aero Lift while descending in air)
 		var g_eff := gravity
 		if airborne and bool(_stats["aero_lift"]) and vel.y < 0.0:
 			g_eff *= 0.62
 		vel.y -= g_eff * h
 
-		# Nitro forward thrust along car heading
-		if nitro_active:
-			vel.x += cos(angle) * 26.0 * h
-			vel.y += sin(angle) * 14.0 * h
+		# Integrate position & angle first, then enforce exact wheel-surface contacts!
+		pos += vel * h
+		pos.x = maxf(2.0, pos.x)
+		angle += omega * h
 
-		# Rear & Front wheel contact queries
-		var rear_x := pos.x - cos(angle) * wb
-		var front_x := pos.x + cos(angle) * wb
-		var rear_y := pos.y - sin(angle) * wb - wr
-		var front_y := pos.y + sin(angle) * wb - wr
+		# Compute exact rear & front wheel hub positions
+		var ca := cos(angle)
+		var sa := sin(angle)
+		var rear_x := pos.x - ca * wb
+		var front_x := pos.x + ca * wb
+		var rear_hub_y := pos.y - sa * wb
+		var front_hub_y := pos.y + sa * wb
 
 		var g_rear := terrain.get_surface_y(rear_x)
 		var g_front := terrain.get_surface_y(front_x)
-		var pen_rear := g_rear - rear_y
-		var pen_front := g_front - front_y
-		var grounded_count := 0
+		var g_mid := terrain.get_surface_y(pos.x)
 
-		if pen_rear > 0.0:
-			grounded_count += 1
-			var n_r := terrain.get_surface_normal(rear_x)
-			pos.y += pen_rear * 0.52
-			var vn := vel.dot(n_r)
-			if vn < 0.0:
-				vel -= n_r * vn * 0.85
-			omega -= pen_rear * 12.5 * h
+		# Exact vertical clearance from tire bottom to road surface (pen > 0 means touching/penetrating!)
+		var pen_r := (g_rear + wr) - rear_hub_y
+		var pen_f := (g_front + wr) - front_hub_y
+		var pen_m := (g_mid + wr * 0.92) - pos.y
 
-		if pen_front > 0.0:
-			grounded_count += 1
-			var n_f := terrain.get_surface_normal(front_x)
-			pos.y += pen_front * 0.52
-			var vn := vel.dot(n_f)
-			if vn < 0.0:
-				vel -= n_f * vn * 0.85
-			omega += pen_front * 12.5 * h
+		var chord_ang := atan2(g_front - g_rear, maxf(0.4, front_x - rear_x))
+		var ang_diff := wrapf(chord_ang - angle, -PI, PI)
 
-		if grounded_count > 0:
-			any_grounded = true
-			var surf_n := terrain.get_surface_normal(pos.x)
-			var tangent := Vector2(surf_n.y, -surf_n.x)
-			var target_ang := atan2(tangent.y, tangent.x)
-			var ang_diff := wrapf(target_ang - angle, -PI, PI)
+		var rear_hit := pen_r >= -0.06
+		var front_hit := pen_f >= -0.06
+		var mid_hit := pen_m > 0.0
 
-			# Check inverted head-impact crash (unless Shield or Rollcage saves player!)
-			if absf(ang_diff) > 2.25 and not crashed and not victory:
+		if rear_hit or front_hit or mid_hit:
+			grounded_substeps += 1
+			if vel.y < -max_impact_vy:
+				max_impact_vy = -vel.y
+
+			# Check inverted roof-impact crash (only if truly upside down > 125 deg)
+			if absf(ang_diff) > 2.20 and not crashed and not victory:
 				if shield_timer > 0.0:
-					angle = target_ang
+					angle = chord_ang
 					omega = 0.0
-					vel.y = maxf(vel.y, 4.0)
+					vel.y = maxf(vel.y, 2.5)
 				elif rollcage_charges > 0:
 					rollcage_charges -= 1
 					shield_timer = 2.6
-					angle = target_ang
+					angle = chord_ang
 					omega = 0.0
-					pos.y += 1.0
-					vel.y = 6.5
+					pos.y = maxf(g_mid, (g_rear + g_front) * 0.5) + wr + 0.45
+					vel.y = 4.5
 					_show_stunt("درع القفص الذهبي!", "تم إنقاذك تلقائياً")
 					AudioMgr.play_stunt()
 					NativeBridge.vibrate(45)
@@ -277,46 +285,91 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 					AudioMgr.play_crash()
 					NativeBridge.vibrate(120)
 			else:
-				# Suspension alignment spring
-				omega += ang_diff * (18.0 * float(_stats["suspension"])) * h
-				omega *= exp(-7.5 * h)
+				# Smooth, grounded terrain-contour alignment (NO front nose lift!)
+				if rear_hit and front_hit:
+					# Both wheels planted — critically damped pitch lock to road chord!
+					angle = lerp_angle(angle, chord_ang, clampf(h * 18.0 * susp_k, 0.0, 0.85))
+					omega = lerpf(omega, 0.0, clampf(h * 16.0, 0.0, 0.9))
+				else:
+					# Single wheel contact (cresting hill or landing) — gently guide other wheel down
+					omega += ang_diff * (22.0 * susp_k) * h
+					omega *= exp(-9.5 * h)
+					# Prevent accidental nose-up flip when climbing steep hills
+					angle = clampf(angle, chord_ang - 0.65, chord_ang + 0.55) if not was_airborne else angle
 
-			# Drive & brake forces along road slope
+			# Recompute hub positions after pitch alignment and enforce HARD non-penetration!
+			ca = cos(angle)
+			sa = sin(angle)
+			var req_y_r := g_rear + wr + sa * wb
+			var req_y_f := g_front + wr - sa * wb
+			var req_y_m := g_mid + wr
+			var min_pos_y := maxf(maxf(req_y_r, req_y_f), req_y_m)
+
+			if pos.y < min_pos_y:
+				pos.y = min_pos_y
+				var surf_n := Vector2(-sin(chord_ang), cos(chord_ang))
+				var vn := vel.dot(surf_n)
+				if vn < 0.0:
+					vel -= surf_n * vn # Absorb downward velocity smoothly without pogo bounce!
+
+			# Gentle downward suction over small crests so tires hug the road realistically
+			if rear_hit and front_hit and vel.y > 0.0 and vel.y < 3.2:
+				var tangent_g := Vector2(cos(chord_ang), sin(chord_ang))
+				var proj_v := vel.dot(tangent_g)
+				vel = vel.lerp(tangent_g * proj_v, clampf(h * 10.0, 0.0, 0.6))
+
+			# Drive, Brake & Nitro forces strictly ALONG the road tangent!
+			var tangent := Vector2(cos(chord_ang), sin(chord_ang))
 			if can_drive:
 				var spd_along := vel.dot(tangent)
+				if nitro_active:
+					vel += tangent * (24.0 * grip) * h
 				if gas and spd_along < max_spd:
 					vel += tangent * (accel * grip) * h
 				elif brake:
-					if spd_along > 1.2:
-						vel -= tangent * (accel * 1.45 * grip) * h
-					elif spd_along > -9.0:
-						vel -= tangent * (accel * 0.72 * grip) * h
+					if spd_along > 1.0:
+						vel -= tangent * (accel * 1.65 * grip) * h
+					elif spd_along > -9.5:
+						vel -= tangent * (accel * 0.78 * grip) * h
 
-			# Subtle rolling drag
-			vel.x *= exp(-0.22 * h)
+			# Realistic rolling resistance
+			vel *= exp(-0.18 * h)
 		else:
-			# Mid-air pitch control (Gas pitches nose UP for Backflip, Brake pitches nose DOWN for Frontflip!)
-			if can_drive:
+			# Genuinely airborne: smooth aerodynamic pitch stabilization on small hops (<0.36s),
+			# and controlled stunt rotation only on sustained big jumps so normal driving NEVER wheelies/flips!
+			if nitro_active:
+				vel.x += cos(angle) * 18.0 * h
+				vel.y += sin(angle) * 5.0 * h
+			if can_drive and air_time > 0.36:
 				if gas:
-					omega += 9.8 * h
+					omega += 3.8 * h
 				if brake:
-					omega -= 9.8 * h
-			omega = clampf(omega, -7.2, 7.2)
-			omega *= exp(-0.8 * h)
+					omega -= 4.2 * h
+				omega = clampf(omega, -3.6, 3.6)
+				omega *= exp(-1.8 * h)
+			else:
+				# Gentle aerodynamic leveling toward flight tangent on small bumps & ramp launches
+				var flight_ang := clampf(atan2(vel.y, maxf(6.0, absf(vel.x))) * 0.45, -0.35, 0.32)
+				angle = lerp_angle(angle, flight_ang, clampf(h * 5.5, 0.0, 0.35))
+				omega *= exp(-6.0 * h)
 
-		# Air drag & position integration
-		vel.x = clampf(vel.x, -12.0, max_spd * 1.35)
-		pos += vel * h
-		pos.x = maxf(1.5, pos.x)
-		angle += omega * h
+		vel.x = clampf(vel.x, -11.0, max_spd * 1.32)
 
-	airborne = not any_grounded
+	# Visual per-wheel suspension travel (subtle compression over road contour)
+	var final_ca := cos(angle)
+	var final_sa := sin(angle)
+	var r_gap := (pos.y - final_sa * wb - wr) - terrain.get_surface_y(pos.x - final_ca * wb)
+	var f_gap := (pos.y + final_sa * wb - wr) - terrain.get_surface_y(pos.x + final_ca * wb)
+	rear_wheel_off = lerpf(rear_wheel_off, clampf(-r_gap * 0.35, -0.14, 0.12), clampf(safe_dt * 16.0, 0.0, 1.0))
+	front_wheel_off = lerpf(front_wheel_off, clampf(-f_gap * 0.35, -0.14, 0.12), clampf(safe_dt * 16.0, 0.0, 1.0))
+
+	airborne = (grounded_substeps == 0) and (minf(r_gap, f_gap) > 0.22)
 	wheel_spin += (vel.x / maxf(0.3, wr)) * sim_dt
 	speed_kmh = absf(vel.x) * 4.6
 	rpm = clampf(0.16 + speed_kmh / 185.0 + (0.28 if nitro_active else 0.0), 0.12, 1.0)
 	distance_m = maxi(distance_m, int(maxf(0.0, pos.x - 4.0)))
 
-	# Stunt tracking & Flip Slow-Mo Action Cam!
+	# Stunt tracking & Flip Slow-Mo Action Cam
 	if airborne and not crashed:
 		air_time += sim_dt
 		air_rot_accum += omega * sim_dt
@@ -326,11 +379,10 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 			AudioMgr.play_stunt()
 			NativeBridge.vibrate(35)
 	elif was_airborne and not airborne and not crashed:
-		# Just landed!
-		squash_y = 0.78
-		if absf(vel.y) > 8.0:
+		squash_y = 0.82
+		if max_impact_vy > 7.5:
 			AudioMgr.play_thud()
-			NativeBridge.vibrate(30)
+			NativeBridge.vibrate(28)
 			events["impact"] = true
 		var flips := int(floor(absf(air_rot_accum) / (TAU * 0.78)))
 		var bonus := 0
@@ -348,7 +400,7 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 			bonus += 80 * combo_mult
 			lbl = "قفزة عالية!"
 		if String(_cfg["perk_id"]) == "turbo_landing" and air_time >= 0.45:
-			vel.x += 5.5
+			vel.x += 5.0
 			nitro_charge = minf(1.0, nitro_charge + 0.22)
 		if bonus > 0:
 			run_coins += bonus
@@ -359,12 +411,11 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 		air_rot_accum = 0.0
 
 	# Collectibles & Interactive World Entities
-	var magnet_r := 6.5 if _gadget == "magnet" else 2.2
+	var magnet_r := 6.5 if _gadget == "magnet" else 2.3
 	for c in terrain.coins:
 		if c["collected"]:
 			continue
-		var d := pos.distance_to(Vector2(float(c["x"]), float(c["y"])))
-		if d < magnet_r:
+		if pos.distance_to(Vector2(float(c["x"]), float(c["y"]))) < magnet_r:
 			c["collected"] = true
 			(c["node"] as Node3D).visible = false
 			run_coins += int(c["val"]) * combo_mult
@@ -378,7 +429,7 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 			fuel = max_fuel
 			AudioMgr.play_fuel()
 			NativeBridge.vibrate(25)
-			_show_stunt("وقود ممتلئ!", "100%")
+			_show_stunt("وقود ممتلئ!", "100%%")
 	for g in terrain.gems:
 		if g["collected"]:
 			continue
@@ -389,15 +440,15 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 			GameData.save["gems"] = int(GameData.save["gems"]) + 1
 			AudioMgr.play_gem()
 			NativeBridge.vibrate(35)
-			_show_stunt("جوهرة نادرة!", "+1 جوهرة ♦")
+			_show_stunt("جوهرة نادرة!", "+1 جوهرة")
 
 	# Boost Ramps
 	for rm in terrain.ramps:
 		if not rm["triggered"] and pos.x >= float(rm["x"]) + 1.0 and pos.x <= float(rm["x"]) + float(rm["len"]) + 0.8 and absf(pos.y - float(rm["y0"])) < 3.0:
 			rm["triggered"] = true
-			var boost_mul := 1.18 if String(_cfg["perk_id"]) == "cyber_overdrive" else 1.0
-			vel.x = maxf(vel.x + 9.5 * boost_mul, float(_stats["max_speed"]) * 1.15)
-			vel.y = maxf(vel.y, 8.8 * boost_mul)
+			var boost_mul := 1.16 if String(_cfg["perk_id"]) == "cyber_overdrive" else 1.0
+			vel.x = maxf(vel.x + 8.5 * boost_mul, float(_stats["max_speed"]) * 1.12)
+			vel.y = maxf(vel.y, 7.6 * boost_mul)
 			nitro_charge = minf(1.0, nitro_charge + 0.25)
 			combo_mult = mini(5, combo_mult + 1)
 			combo_timer = 5.5
@@ -408,7 +459,7 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 
 	# Breakable Crates
 	for cr in terrain.crates:
-		if not cr["smashed"] and pos.distance_to(Vector2(float(cr["x"]), float(cr["y"]))) < 2.1:
+		if not cr["smashed"] and pos.distance_to(Vector2(float(cr["x"]), float(cr["y"]))) < 2.2:
 			cr["smashed"] = true
 			(cr["node"] as Node3D).visible = false
 			var bonus := 35 * combo_mult
@@ -427,7 +478,7 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 			NativeBridge.vibrate(30)
 			_show_stunt("بوابة توقيت!", "+10 ثوانٍ")
 
-	# Extreme Hazards Physics (Collapsing Bridges, Flowing Rivers, Falling Boulders, Lava Geysers!)
+	# Extreme Hazards Physics (Collapsing Bridges, Flowing Rivers, Falling Boulders, Lava Geysers)
 	var h_resist := 1.0 - float(_stats["hazard_resist"])
 	for br in terrain.bridges:
 		if br["collapsing"] and pos.x >= float(br["start_x"]) - 10.0 and pos.x <= float(br["end_x"]) + 2.0:
@@ -440,7 +491,7 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 
 	for rv in terrain.rivers:
 		if pos.x >= float(rv["start_x"]) and pos.x <= float(rv["end_x"]) and pos.y < float(rv["water_y"]) + 1.2:
-			vel.x *= exp(-(1.8 * h_resist) * sim_dt)
+			vel.x *= exp(-(1.7 * h_resist) * sim_dt)
 			_set_hazard_alert("عبور نهر جارٍ!")
 
 	for bd in terrain.boulders:
@@ -449,8 +500,8 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 				_set_hazard_alert("صخور جبلية تتساقط!")
 			if pos.distance_to(Vector2(float(bd["x"]), float(bd["y"]))) < 2.1:
 				bd["hit"] = true
-				vel.x *= lerpf(0.55, 0.92, float(_stats["hazard_resist"]))
-				vel.y += 4.5 * h_resist
+				vel.x *= lerpf(0.58, 0.92, float(_stats["hazard_resist"]))
+				vel.y += 3.8 * h_resist
 				AudioMgr.play_thud()
 				NativeBridge.vibrate(55)
 				events["impact"] = true
@@ -460,40 +511,24 @@ func step(dt: float, gas: bool, brake: bool, nitro: bool, terrain: TerrainWorld,
 			_set_hazard_alert("فوهة حمم بركانية!")
 		if lg["erupting"] and float(lg["hit_cd"]) <= 0.0 and absf(pos.x - float(lg["x"])) < 1.9 and pos.y < float(lg["y"]) + 5.6:
 			lg["hit_cd"] = 1.4
-			vel.y = maxf(vel.y, 11.5 * h_resist)
-			vel.x *= lerpf(0.65, 0.95, float(_stats["hazard_resist"]))
+			vel.y = maxf(vel.y, 10.2 * h_resist)
+			vel.x *= lerpf(0.68, 0.95, float(_stats["hazard_resist"]))
 			AudioMgr.play_thud()
 			NativeBridge.vibrate(65)
 			events["impact"] = true
-
-	# AI Rival Racer Update (rubber-banded competitive pace on parallel 3D lane!)
-	if rival_active and not victory:
-		var delta_x := pos.x - rival_x
-		var base_pace := float(_stats["max_speed"]) * 0.78
-		var target_rv := clampf(base_pace + delta_x * 0.14, 9.0, float(_stats["max_speed"]) * 1.05)
-		rival_vx = lerpf(rival_vx, target_rv, clampf(sim_dt * 2.5, 0.0, 1.0))
-		rival_x += rival_vx * sim_dt
-		rival_y = terrain.get_surface_y(rival_x)
-		var rn := terrain.get_surface_normal(rival_x)
-		rival_angle = lerpf(rival_angle, atan2(-rn.x, rn.y), clampf(sim_dt * 8.0, 0.0, 1.0))
 
 	# Finish Line Victory!
 	if terrain.has_finish and not victory and not crashed and pos.x >= terrain.stage_length:
 		victory = true
 		game_over_reason = "victory"
 		events["victory"] = true
-		if rival_active and not rival_beat_awarded and pos.x >= rival_x:
-			rival_beat_awarded = true
-			run_coins += 250
-			_show_stunt("انتصار + هزيمة المنافس!", "+250 عملة إضافية")
-		else:
-			_show_stunt("اكتملت المرحلة!", "عبور خط النهاية")
+		_show_stunt("اكتملت المرحلة!", "عبور خط النهاية")
 		AudioMgr.play_stunt()
 		NativeBridge.vibrate(80)
 
 	# Out-of-fuel coasting timeout
 	if not crashed and not victory and fuel <= 0.0:
-		_out_of_fuel_timer += dt * (1.0 if absf(vel.x) < 2.2 else 0.45)
+		_out_of_fuel_timer += safe_dt * (1.0 if absf(vel.x) < 2.2 else 0.45)
 		if _out_of_fuel_timer >= 2.8:
 			game_over_reason = "fuel"
 			events["game_over"] = true
